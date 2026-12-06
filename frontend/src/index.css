@@ -1,34 +1,40 @@
 /* ==========================================================================
-   THE MATHEMATICS GENEALOGY — Aged Parchment & Sepia Ink Design System
-   Minimal, archival, family-tree-first design. Pure Vanilla CSS.
+   THE MATHEMATICS GENEALOGY — Vintage Kraft Paper & Sepia Ink Design System
+   Tactile kraft-paper fiber texture, engraved pedigree typography, minimal UI.
+   Pure Vanilla CSS.
    ========================================================================== */
 
 :root {
-  --vellum-base: #efe5ce;
-  --vellum-light: #f8f2e2;
-  --vellum-card: #f6eedb;
-  --vellum-deep: #e4d4b4;
-  --vellum-edge: #d7c39d;
+  /* Authentic Warm Kraft Paper Palette */
+  --kraft-base: #d7ba8e;
+  --kraft-mid: #dec49b;
+  --kraft-light: #ebdab9;
+  --kraft-slip: #f0e2c6;
+  --kraft-deep: #c4a170;
+  --kraft-edge: #ad8755;
 
-  --ink-dark: #241b12;
-  --ink-body: #3b2e21;
-  --ink-muted: #6e5c47;
-  --ink-faint: #8e7b63;
+  /* Deep Espresso & Sepia Ink */
+  --ink-dark: #22160c;
+  --ink-body: #362415;
+  --ink-muted: #5c432b;
+  --ink-faint: #7a5e42;
 
-  --rule-hairline: rgba(98, 76, 49, 0.24);
-  --rule-strong: rgba(98, 76, 49, 0.48);
+  /* Archival Rules */
+  --rule-hairline: rgba(74, 48, 24, 0.24);
+  --rule-strong: rgba(74, 48, 24, 0.5);
 
-  --seal-oxblood: #6d2323;
-  --seal-oxblood-hover: #531818;
-  --seal-verdigris: #265944;
-  --seal-verdigris-soft: rgba(38, 89, 68, 0.09);
-  --seal-gold: #8c6a32;
+  /* Heritage Wax Seals */
+  --seal-oxblood: #641e1e;
+  --seal-oxblood-hover: #4b1414;
+  --seal-verdigris: #21523f;
+  --seal-verdigris-soft: rgba(33, 82, 63, 0.11);
+  --seal-gold: #8c622b;
 
   --font-display: "Cinzel", Georgia, serif;
   --font-heading: "Cormorant Garamond", Georgia, serif;
   --font-body: "EB Garamond", Georgia, "Times New Roman", serif;
 
-  --radius: 4px;
+  --radius: 3px;
 }
 
 *,
@@ -39,7 +45,7 @@
 
 html {
   font-size: 17px;
-  background-color: var(--vellum-base);
+  background-color: var(--kraft-base);
   color: var(--ink-dark);
   -webkit-text-size-adjust: 100%;
 }
@@ -50,11 +56,19 @@ body {
   line-height: 1.58;
   color: var(--ink-body);
   min-height: 100vh;
-  /* Layered aged parchment texture: organic SVG fiber grain + warm radial vellum vignette */
-  background-color: var(--vellum-base);
+  /* Authentic multi-layered kraft paper: warm amber vignette + wood-pulp organic fibers + fine mottled speckles */
+  background-color: var(--kraft-base);
   background-image:
-    radial-gradient(ellipse at 50% 0%, rgba(255, 250, 236, 0.58) 0%, rgba(239, 229, 206, 0.1) 55%, rgba(164, 134, 88, 0.22) 100%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.35 0 0 0 0.55  0.30 0 0 0 0.45  0.20 0 0 0 0.30  0 0 0 0.075 0'/%3E%3C/filter%3E%3Crect width='260' height='260' filter='url(%23n)'/%3E%3C/svg%3E");
+    radial-gradient(ellipse at 50% 15%, rgba(246, 232, 204, 0.42) 0%, rgba(215, 186, 142, 0.08) 56%, rgba(122, 86, 44, 0.34) 100%),
+    repeating-linear-gradient(
+      115deg,
+      rgba(94, 62, 30, 0.028) 0px,
+      rgba(94, 62, 30, 0.028) 1px,
+      transparent 1px,
+      transparent 5px
+    ),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320'%3E%3Cfilter id='k'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.68' numOctaves='5' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.34 0 0 0 0.44  0.26 0 0 0 0.32  0.14 0 0 0 0.16  0 0 0 0.135 0'/%3E%3C/filter%3E%3Crect width='320' height='320' filter='url(%23k)'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='turbulence' baseFrequency='0.04 0.45' numOctaves='2' seed='19' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.2 0 0 0 0.35  0.15 0 0 0 0.24  0.08 0 0 0 0.10  0 0 0 0.065 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23f)'/%3E%3C/svg%3E");
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
 }
@@ -62,7 +76,7 @@ body {
 a {
   color: var(--seal-oxblood);
   text-decoration: none;
-  border-bottom: 1px solid rgba(109, 35, 35, 0.25);
+  border-bottom: 1px solid rgba(100, 30, 30, 0.32);
   transition: color 0.15s ease, border-color 0.15s ease;
 }
 
@@ -86,7 +100,7 @@ select {
 
 .container {
   width: 100%;
-  max-width: 1040px;
+  max-width: 1080px;
   margin: 0 auto;
   padding: 0 22px;
 }
@@ -96,11 +110,12 @@ select {
   padding: 26px 0 64px;
 }
 
-/* Engraved Parchment Masthead */
+/* Engraved Kraft Masthead */
 .masthead {
-  padding: 22px 0 14px;
+  padding: 20px 0 14px;
   border-bottom: 3px double var(--rule-strong);
-  background: linear-gradient(180deg, rgba(250, 244, 229, 0.65) 0%, rgba(239, 229, 206, 0.15) 100%);
+  background: linear-gradient(180deg, rgba(235, 214, 178, 0.56) 0%, rgba(204, 170, 122, 0.2) 100%);
+  box-shadow: 0 2px 10px rgba(62, 40, 18, 0.08);
 }
 
 .masthead-inner {
@@ -124,7 +139,7 @@ select {
   font-family: var(--font-display);
   font-size: clamp(1.1rem, 2.5vw, 1.45rem);
   font-weight: 600;
-  letter-spacing: 0.11em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   display: block;
   line-height: 1.2;
@@ -133,7 +148,7 @@ select {
 .brand-tagline {
   font-family: var(--font-body);
   font-style: italic;
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   color: var(--ink-muted);
   letter-spacing: 0.02em;
 }
@@ -141,7 +156,7 @@ select {
 .nav-bar {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 22px;
 }
 
 .nav-link {
@@ -187,17 +202,17 @@ select {
   background: linear-gradient(90deg, transparent, var(--rule-strong), transparent);
 }
 
-/* Buttons & Inputs (Engraved Vellum Controls) */
+/* Buttons & Inputs (Tactile Kraft Slip Controls) */
 .parchment-input,
 .parchment-select {
   width: 100%;
   padding: 10px 14px;
-  background: rgba(252, 248, 237, 0.88);
+  background: rgba(244, 232, 207, 0.88);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
   color: var(--ink-dark);
   font-size: 1rem;
-  box-shadow: inset 0 1px 3px rgba(62, 46, 28, 0.08);
+  box-shadow: inset 0 1px 3px rgba(58, 36, 16, 0.12);
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
@@ -205,7 +220,7 @@ select {
 .parchment-select:focus {
   outline: none;
   border-color: var(--seal-oxblood);
-  background: #fdfaf1;
+  background: #f7ecd6;
 }
 
 .parchment-select {
@@ -222,18 +237,19 @@ select {
   padding: 8px 16px;
   border-radius: var(--radius);
   border: 1px solid var(--rule-strong);
-  background: rgba(250, 244, 228, 0.9);
+  background: linear-gradient(180deg, rgba(244, 232, 208, 0.92) 0%, rgba(226, 204, 168, 0.92) 100%);
   color: var(--ink-dark);
   font-family: var(--font-display);
   font-size: 0.74rem;
   letter-spacing: 0.09em;
   text-transform: uppercase;
   cursor: pointer;
+  box-shadow: 0 1px 2px rgba(52, 32, 14, 0.12);
   transition: all 0.15s ease;
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--vellum-light);
+  background: #f5e8ce;
   border-color: var(--ink-dark);
 }
 
@@ -242,27 +258,29 @@ select {
   cursor: not-allowed;
 }
 
-.btn-seal {
-  background: var(--seal-oxblood);
-  border-color: var(--seal-oxblood);
-  color: #faf3e2;
+.btn-seal,
+.btn-primary {
+  background: linear-gradient(180deg, #742424 0%, #581818 100%);
+  border-color: #461212;
+  color: #faf0dc;
 }
 
-.btn-seal:hover:not(:disabled) {
-  background: var(--seal-oxblood-hover);
-  border-color: var(--seal-oxblood-hover);
+.btn-seal:hover:not(:disabled),
+.btn-primary:hover:not(:disabled) {
+  background: #4b1414;
+  border-color: #380e0e;
   color: #fff;
 }
 
 .btn-verdigris {
-  background: var(--seal-verdigris);
-  border-color: var(--seal-verdigris);
-  color: #f6f2e8;
+  background: linear-gradient(180deg, #275e48 0%, #1d4837 100%);
+  border-color: #163a2c;
+  color: #f6efe0;
 }
 
 .btn-verdigris:hover:not(:disabled) {
-  background: #1d4635;
-  border-color: #1d4635;
+  background: #173d2e;
+  border-color: #102e22;
 }
 
 .btn-xs {
@@ -289,13 +307,13 @@ select {
 /* Home Index */
 .index-hero {
   text-align: center;
-  max-width: 720px;
+  max-width: 740px;
   margin: 10px auto 26px;
 }
 
 .index-title {
   font-family: var(--font-heading);
-  font-size: clamp(2rem, 4.4vw, 2.85rem);
+  font-size: clamp(2rem, 4.4vw, 2.9rem);
   font-weight: 600;
   margin: 0 0 8px;
   line-height: 1.12;
@@ -341,7 +359,7 @@ select {
   padding: 2px 6px;
   margin: 0 2px;
   font-family: var(--font-heading);
-  font-size: 1.05rem;
+  font-size: 1.06rem;
   font-weight: 600;
   color: var(--ink-dark);
   cursor: pointer;
@@ -354,12 +372,15 @@ select {
   border-bottom-color: var(--seal-oxblood);
 }
 
-/* Archival Ledger List */
+/* Archival Kraft Ledger List */
 .ledger-shell {
-  background: rgba(248, 242, 226, 0.78);
+  background: rgba(240, 224, 194, 0.78);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
-  box-shadow: 0 2px 14px rgba(62, 46, 28, 0.08), inset 0 0 0 3px rgba(248, 242, 226, 0.65), inset 0 0 0 4px var(--rule-hairline);
+  box-shadow:
+    0 4px 18px rgba(54, 34, 14, 0.14),
+    inset 0 0 0 3px rgba(240, 224, 194, 0.62),
+    inset 0 0 0 4px var(--rule-hairline);
   padding: 8px 24px 18px;
 }
 
@@ -386,7 +407,7 @@ select {
 }
 
 .ledger-entry:hover {
-  background: rgba(140, 106, 50, 0.06);
+  background: rgba(110, 74, 34, 0.08);
   margin: 0 -12px;
   padding-left: 12px;
   padding-right: 12px;
@@ -449,17 +470,20 @@ select {
 }
 
 /* ==========================================================================
-   SCHOLAR PLATE & FAMILY TREE SCROLL
+   SCHOLAR PLATE & KRAFT PAPER FAMILY TREE SCROLL
    ========================================================================== */
 
 .scholar-plate {
   text-align: center;
-  padding: 24px 26px 20px;
+  padding: 24px 28px 20px;
   margin-bottom: 22px;
-  background: rgba(248, 242, 226, 0.85);
+  background: linear-gradient(180deg, rgba(244, 231, 204, 0.88) 0%, rgba(232, 212, 178, 0.86) 100%);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
-  box-shadow: 0 3px 16px rgba(62, 46, 28, 0.08), inset 0 0 0 4px rgba(248, 242, 226, 0.7), inset 0 0 0 5px var(--rule-hairline);
+  box-shadow:
+    0 5px 22px rgba(52, 32, 14, 0.14),
+    inset 0 0 0 4px rgba(242, 228, 200, 0.65),
+    inset 0 0 0 5px var(--rule-hairline);
 }
 
 .plate-name {
@@ -512,12 +536,15 @@ select {
   color: var(--ink-muted);
 }
 
-/* Family Tree Scroll Frame */
+/* Museum-Grade Kraft Paper Family Tree Frame */
 .tree-frame {
-  background: #f5ecd6;
-  border: 1.5px solid var(--rule-strong);
+  background: #cfa976;
+  border: 1.5px solid #6b4c2d;
   border-radius: var(--radius);
-  box-shadow: 0 4px 20px rgba(56, 41, 23, 0.12), inset 0 0 0 3px rgba(245, 236, 214, 0.8), inset 0 0 0 4px var(--rule-hairline);
+  box-shadow:
+    0 10px 30px rgba(48, 28, 12, 0.22),
+    inset 0 0 0 3px rgba(235, 214, 178, 0.5),
+    inset 0 0 0 4px rgba(84, 56, 28, 0.35);
   overflow: hidden;
   margin-bottom: 24px;
 }
@@ -529,14 +556,14 @@ select {
   gap: 10px;
   flex-wrap: wrap;
   padding: 10px 16px;
-  background: rgba(228, 212, 180, 0.55);
-  border-bottom: 1px solid var(--rule-strong);
+  background: linear-gradient(180deg, rgba(223, 196, 152, 0.92) 0%, rgba(206, 174, 126, 0.92) 100%);
+  border-bottom: 1.5px solid rgba(82, 54, 28, 0.45);
 }
 
 .tree-toolbar-title {
   font-family: var(--font-display);
-  font-size: 0.78rem;
-  letter-spacing: 0.12em;
+  font-size: 0.8rem;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--ink-dark);
   font-weight: 600;
@@ -552,15 +579,45 @@ select {
 .tree-viewport {
   position: relative;
   width: 100%;
-  height: 540px;
+  height: 580px;
   overflow: hidden;
   /* Critical for mobile single-finger pan & two-finger pinch zoom! */
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   cursor: grab;
-  background:
-    radial-gradient(ellipse at center, rgba(252, 247, 234, 0.7) 0%, rgba(235, 222, 193, 0.65) 100%);
+  /* Rich tactile kraft paper scroll surface with authentic grain, fibers, and aged edge vignette */
+  background-color: #d8ba8c;
+  background-image:
+    radial-gradient(ellipse at 50% 48%, rgba(244, 229, 198, 0.56) 0%, rgba(217, 186, 140, 0.22) 60%, rgba(126, 86, 44, 0.42) 100%),
+    repeating-linear-gradient(
+      98deg,
+      rgba(88, 56, 26, 0.032) 0px,
+      rgba(88, 56, 26, 0.032) 1px,
+      transparent 1px,
+      transparent 6px
+    ),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='kp'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='5' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.36 0 0 0 0.44  0.26 0 0 0 0.30  0.12 0 0 0 0.14  0 0 0 0.16 0'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23kp)'/%3E%3C/svg%3E");
+  box-shadow: inset 0 0 42px rgba(74, 46, 20, 0.28);
+}
+
+/* Delicate inner engraved corner frame over the kraft scroll viewport */
+.tree-viewport::before {
+  content: "";
+  position: absolute;
+  inset: 10px;
+  border: 1px solid rgba(92, 60, 30, 0.26);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.tree-viewport::after {
+  content: "";
+  position: absolute;
+  inset: 14px;
+  border: 1px solid rgba(92, 60, 30, 0.14);
+  pointer-events: none;
+  z-index: 2;
 }
 
 .tree-viewport:active {
@@ -573,17 +630,17 @@ select {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 8px 16px;
-  background: rgba(228, 212, 180, 0.35);
-  border-top: 1px solid var(--rule-hairline);
+  padding: 9px 16px;
+  background: linear-gradient(180deg, rgba(214, 184, 138, 0.85) 0%, rgba(202, 169, 120, 0.9) 100%);
+  border-top: 1px solid rgba(82, 54, 28, 0.38);
   font-size: 0.82rem;
-  color: var(--ink-muted);
+  color: var(--ink-body);
 }
 
 .legend-items {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
@@ -604,11 +661,11 @@ select {
 }
 
 .parchment-panel {
-  background: rgba(248, 242, 226, 0.82);
+  background: rgba(241, 226, 198, 0.84);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
   padding: 20px 22px;
-  box-shadow: 0 2px 12px rgba(62, 46, 28, 0.06);
+  box-shadow: 0 3px 14px rgba(54, 34, 14, 0.11);
 }
 
 .panel-heading {
@@ -662,7 +719,7 @@ select {
 .metadata-pre {
   margin-top: 10px;
   padding: 10px 12px;
-  background: rgba(235, 223, 196, 0.55);
+  background: rgba(218, 193, 152, 0.55);
   border: 1px solid var(--rule-hairline);
   border-radius: var(--radius);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -701,10 +758,10 @@ select {
   left: 0;
   right: 0;
   z-index: 30;
-  background: var(--vellum-light);
+  background: var(--kraft-slip);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
-  box-shadow: 0 6px 20px rgba(45, 32, 18, 0.16);
+  box-shadow: 0 8px 24px rgba(45, 28, 12, 0.22);
   max-height: 240px;
   overflow-y: auto;
 }
@@ -722,7 +779,7 @@ select {
 }
 
 .picker-item:hover {
-  background: rgba(140, 106, 50, 0.12);
+  background: rgba(120, 82, 38, 0.14);
 }
 
 .lineage-scroll {
@@ -731,10 +788,11 @@ select {
 }
 
 .scroll-step-node {
-  background: rgba(248, 242, 226, 0.88);
+  background: rgba(242, 228, 201, 0.9);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
   padding: 13px 18px;
+  box-shadow: 0 2px 8px rgba(54, 34, 14, 0.1);
 }
 
 .scroll-step-link {
@@ -765,13 +823,13 @@ select {
 
 .notice-ok {
   background: var(--seal-verdigris-soft);
-  border: 1px solid rgba(38, 89, 68, 0.35);
+  border: 1px solid rgba(33, 82, 63, 0.42);
   color: var(--seal-verdigris);
 }
 
 .notice-err {
-  background: rgba(109, 35, 35, 0.08);
-  border: 1px solid rgba(109, 35, 35, 0.35);
+  background: rgba(100, 30, 30, 0.1);
+  border: 1px solid rgba(100, 30, 30, 0.4);
   color: var(--seal-oxblood);
 }
 
@@ -783,6 +841,7 @@ select {
   font-size: 0.86rem;
   color: var(--ink-muted);
   font-style: italic;
+  background: rgba(196, 161, 112, 0.26);
 }
 
 /* Mobile Optimizations */
@@ -809,8 +868,8 @@ select {
     grid-template-columns: 1fr;
   }
   .tree-viewport {
-    height: 62vh;
-    min-height: 420px;
+    height: 64vh;
+    min-height: 440px;
   }
   .ledger-shell {
     padding: 6px 14px 14px;

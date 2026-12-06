@@ -1,12 +1,469 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
 /**
- * Interactive Parchment Family Tree SVG Canvas.
- * Full mobile & desktop gesture support:
- * - Single-finger touch drag to pan (native non-passive touch listeners for iOS/Android)
- * - Two-finger pinch-to-zoom centered at the midpoint
- * - Clean tap-vs-drag detection (< 10px movement opens node)
- * - Desktop mouse drag + wheel zoom + SVG export
+ * Compute Sugiyama-style layered DAG layout with:
+ * 1. Multi-layer edge splitting via invisible dummy waypoints (zero edge-through-node collisions)
+ * 2. Bidirectional barycenter + adjacent-transpose crossing minimization (eliminates criss-cross tangles)
+ * 3. Iterative parent/child coordinate relaxation with strict non-overlap packing (straight vertical trunks & balanced forks)
+ */
+function computePedigreeLayout(graph) {
+  if (!graph || !graph.nodes || graph.nodes.length === 0) {
+    return {
+      nodes: [],
+      edges: [],
+      rows: [],
+      width: 960,
+      height: 520,
+      focusPos: { x: 480, y: 260 },
+      bounds: { minX: 0, maxX: 960, minY: 0, maxY: 520 },
+    };
+  }
+
+  const NODE_W = 216;
+  const NODE_H = 74;
+  const DUMMY_W = 26;
+  const GAP_X = 34;
+  const DUMMY_GAP = 20;
+  const ROW_STEP = 148;
+  const PAD_X = 128; // room for subtle generation labels on left margin
+  const PAD_Y = 72;
+
+  const nodeMap = new Map();
+  for (const n of graph.nodes) {
+    nodeMap.set(n.id, { ...n, isDummy: false, w: NODE_W, h: NODE_H });
+  }
+
+  // Keep only strictly downward edges (advisor level < student level) and deduplicate
+  const logicalEdges = [];
+  const edgeDedup = new Set();
+  for (const e of graph.edges || []) {
+    const src = nodeMap.get(e.source);
+    const tgt = nodeMap.get(e.target);
+    if (!src || !tgt || src.level >= tgt.level) continue;
+    const key = `${e.source}->${e.target}`;
+    if (edgeDedup.has(key)) continue;
+    edgeDedup.add(key);
+    logicalEdges.push({ ...e, key });
+  }
+
+  // Determine contiguous level range
+  let minLevel = Infinity;
+  let maxLevel = -Infinity;
+  for (const n of nodeMap.values()) {
+    if (n.level < minLevel) minLevel = n.level;
+    if (n.level > maxLevel) maxLevel = n.level;
+  }
+
+  // Group real nodes into layers
+  const layerMap = new Map();
+  for (let lvl = minLevel; lvl <= maxLevel; lvl++) {
+    layerMap.set(lvl, []);
+  }
+  for (const n of nodeMap.values()) {
+    layerMap.get(n.level).push(n);
+  }
+
+  // Split long edges (span > 1) using invisible dummy nodes so edges curve cleanly around cards
+  const allItems = new Map(nodeMap);
+  const segDown = new Map(); // id -> [nextId]
+  const segUp = new Map(); // id -> [prevId]
+  const ensureAdj = (id) => {
+    if (!segDown.has(id)) segDown.set(id, []);
+    if (!segUp.has(id)) segUp.set(id, []);
+  };
+  for (const id of allItems.keys()) ensureAdj(id);
+
+  let dummySeq = 1;
+  const edgeChains = []; // { edge, chain: [id0, id1, ..., idk] }
+
+  for (const e of logicalEdges) {
+    const src = nodeMap.get(e.source);
+    const tgt = nodeMap.get(e.target);
+    const chain = [src.id];
+    for (let lvl = src.level + 1; lvl < tgt.level; lvl++) {
+      const did = `__d_${dummySeq++}`;
+      const dummy = { id: did, level: lvl, isDummy: true, w: DUMMY_W, h: 0 };
+      allItems.set(did, dummy);
+      ensureAdj(did);
+      layerMap.get(lvl).push(dummy);
+      chain.push(did);
+    }
+    chain.push(tgt.id);
+    for (let i = 0; i < chain.length - 1; i++) {
+      const a = chain[i];
+      const b = chain[i + 1];
+      segDown.get(a).push(b);
+      segUp.get(b).push(a);
+    }
+    edgeChains.push({ edge: e, chain });
+  }
+
+  const levels = [];
+  for (let lvl = minLevel; lvl <= maxLevel; lvl++) {
+    if (layerMap.get(lvl).length > 0) levels.push(lvl);
+  }
+
+  // Initial DFS-seeded ordering from focus node so subtrees start cleanly contiguous
+  const dfsOrder = new Map();
+  let tick = 0;
+  const seedVisited = new Set();
+  const dfsUp = (id) => {
+    if (seedVisited.has(id)) return;
+    seedVisited.add(id);
+    const parents = (segUp.get(id) || []).slice().sort((a, b) => {
+      const na = allItems.get(a);
+      const nb = allItems.get(b);
+      return (na?.year || 9999) - (nb?.year || 9999) || String(na?.name || a).localeCompare(String(nb?.name || b));
+    });
+    for (const p of parents) dfsUp(p);
+    dfsOrder.set(id, tick++);
+  };
+  const dfsDown = (id) => {
+    if (seedVisited.has(id)) return;
+    seedVisited.add(id);
+    dfsOrder.set(id, tick++);
+    const kids = (segDown.get(id) || []).slice().sort((a, b) => {
+      const na = allItems.get(a);
+      const nb = allItems.get(b);
+      return (na?.year || 9999) - (nb?.year || 9999) || String(na?.name || a).localeCompare(String(nb?.name || b));
+    });
+    for (const k of kids) dfsDown(k);
+  };
+
+  if (allItems.has(graph.focus_id)) {
+    dfsUp(graph.focus_id);
+    seedVisited.delete(graph.focus_id);
+    dfsDown(graph.focus_id);
+  }
+  for (const lvl of levels) {
+    const arr = layerMap.get(lvl);
+    arr.sort((a, b) => {
+      const oa = dfsOrder.has(a.id) ? dfsOrder.get(a.id) : 1e9;
+      const ob = dfsOrder.has(b.id) ? dfsOrder.get(b.id) : 1e9;
+      if (oa !== ob) return oa - ob;
+      return (a.year || 9999) - (b.year || 9999) || String(a.name || a.id).localeCompare(String(b.name || b.id));
+    });
+  }
+
+  // Helper: count exact edge crossings between two adjacent layers
+  const countPairCrossings = (upperArr, lowerArr) => {
+    const posU = new Map();
+    const posL = new Map();
+    upperArr.forEach((n, i) => posU.set(n.id, i));
+    lowerArr.forEach((n, i) => posL.set(n.id, i));
+
+    const pairs = [];
+    for (const u of upperArr) {
+      const ui = posU.get(u.id);
+      for (const vid of segDown.get(u.id) || []) {
+        const vi = posL.get(vid);
+        if (vi !== undefined) pairs.push([ui, vi]);
+      }
+    }
+    let crossings = 0;
+    for (let i = 0; i < pairs.length; i++) {
+      const [u1, v1] = pairs[i];
+      for (let j = i + 1; j < pairs.length; j++) {
+        const [u2, v2] = pairs[j];
+        if ((u1 < u2 && v1 > v2) || (u1 > u2 && v1 < v2)) crossings++;
+      }
+    }
+    return crossings;
+  };
+
+  const totalCrossings = () => {
+    let sum = 0;
+    for (let i = 0; i < levels.length - 1; i++) {
+      sum += countPairCrossings(layerMap.get(levels[i]), layerMap.get(levels[i + 1]));
+    }
+    return sum;
+  };
+
+  // Bidirectional barycenter + adjacent-swap crossing minimization (10 sweeps)
+  let bestOrders = new Map(levels.map((l) => [l, layerMap.get(l).slice()]));
+  let bestCross = totalCrossings();
+
+  const sortLayerByNeighbors = (lvlIdx, neighborLvlIdx, useUp) => {
+    const arr = layerMap.get(levels[lvlIdx]);
+    const refArr = layerMap.get(levels[neighborLvlIdx]);
+    const refPos = new Map();
+    refArr.forEach((n, i) => refPos.set(n.id, i));
+
+    const curPos = new Map();
+    arr.forEach((n, i) => curPos.set(n.id, i));
+
+    const scoreMap = new Map();
+    for (const n of arr) {
+      const nbrs = (useUp ? segUp.get(n.id) : segDown.get(n.id)) || [];
+      let sum = 0;
+      let cnt = 0;
+      for (const nb of nbrs) {
+        const p = refPos.get(nb);
+        if (p !== undefined) {
+          sum += p;
+          cnt++;
+        }
+      }
+      scoreMap.set(n.id, cnt > 0 ? sum / cnt : curPos.get(n.id));
+    }
+    arr.sort((a, b) => scoreMap.get(a.id) - scoreMap.get(b.id) || curPos.get(a.id) - curPos.get(b.id));
+  };
+
+  const transposeLayer = (lvlIdx) => {
+    const arr = layerMap.get(levels[lvlIdx]);
+    if (arr.length < 2) return;
+    let improved = true;
+    let guard = 0;
+    while (improved && guard < 12) {
+      improved = false;
+      guard++;
+      for (let i = 0; i < arr.length - 1; i++) {
+        const before =
+          (lvlIdx > 0 ? countPairCrossings(layerMap.get(levels[lvlIdx - 1]), arr) : 0) +
+          (lvlIdx < levels.length - 1 ? countPairCrossings(arr, layerMap.get(levels[lvlIdx + 1])) : 0);
+        // swap
+        const tmp = arr[i];
+        arr[i] = arr[i + 1];
+        arr[i + 1] = tmp;
+        const after =
+          (lvlIdx > 0 ? countPairCrossings(layerMap.get(levels[lvlIdx - 1]), arr) : 0) +
+          (lvlIdx < levels.length - 1 ? countPairCrossings(arr, layerMap.get(levels[lvlIdx + 1])) : 0);
+        if (after < before) {
+          improved = true;
+        } else {
+          // revert
+          arr[i + 1] = arr[i];
+          arr[i] = tmp;
+        }
+      }
+    }
+  };
+
+  for (let sweep = 0; sweep < 10; sweep++) {
+    // Top-down sweep
+    for (let i = 1; i < levels.length; i++) {
+      sortLayerByNeighbors(i, i - 1, true);
+      transposeLayer(i);
+    }
+    // Bottom-up sweep
+    for (let i = levels.length - 2; i >= 0; i--) {
+      sortLayerByNeighbors(i, i + 1, false);
+      transposeLayer(i);
+    }
+    const c = totalCrossings();
+    if (c < bestCross) {
+      bestCross = c;
+      bestOrders = new Map(levels.map((l) => [l, layerMap.get(l).slice()]));
+      if (bestCross === 0) break;
+    }
+  }
+
+  for (const l of levels) {
+    layerMap.set(l, bestOrders.get(l));
+  }
+
+  // Coordinate Assignment: iterative parent/child alignment with strict non-overlap packing
+  const cxMap = new Map();
+  const minGapBetween = (a, b) => {
+    const gap = a.isDummy || b.isDummy ? DUMMY_GAP : GAP_X;
+    return (a.w + b.w) / 2 + gap;
+  };
+
+  // Seed initial centered positions per row
+  for (const lvl of levels) {
+    const arr = layerMap.get(lvl);
+    let cursor = 0;
+    const raw = [];
+    for (let i = 0; i < arr.length; i++) {
+      if (i > 0) cursor += minGapBetween(arr[i - 1], arr[i]);
+      raw.push(cursor);
+    }
+    const mid = raw.length > 0 ? (raw[0] + raw[raw.length - 1]) / 2 : 0;
+    arr.forEach((n, i) => cxMap.set(n.id, raw[i] - mid));
+  }
+
+  // Resolve horizontal overlaps while preserving desired centers as closely as possible
+  const packRow = (arr) => {
+    if (arr.length <= 1) return;
+    // Left-to-right push
+    for (let i = 1; i < arr.length; i++) {
+      const minX = cxMap.get(arr[i - 1].id) + minGapBetween(arr[i - 1], arr[i]);
+      if (cxMap.get(arr[i].id) < minX) cxMap.set(arr[i].id, minX);
+    }
+    // Gentle balanced right-to-left pull to avoid rightward drift
+    for (let i = arr.length - 2; i >= 0; i--) {
+      const maxX = cxMap.get(arr[i + 1].id) - minGapBetween(arr[i], arr[i + 1]);
+      if (cxMap.get(arr[i].id) > maxX) cxMap.set(arr[i].id, maxX);
+    }
+  };
+
+  const relaxLayer = (lvl, dir) => {
+    const arr = layerMap.get(lvl);
+    const desired = new Map();
+    for (const n of arr) {
+      const ups = segUp.get(n.id) || [];
+      const downs = segDown.get(n.id) || [];
+      let sum = 0;
+      let wSum = 0;
+      if (dir === "down" || dir === "both") {
+        for (const p of ups) {
+          if (cxMap.has(p)) {
+            const w = n.isDummy ? 2.4 : 1.2;
+            sum += cxMap.get(p) * w;
+            wSum += w;
+          }
+        }
+      }
+      if (dir === "up" || dir === "both") {
+        for (const k of downs) {
+          if (cxMap.has(k)) {
+            const w = n.isDummy ? 2.4 : 1.0;
+            sum += cxMap.get(k) * w;
+            wSum += w;
+          }
+        }
+      }
+      if (wSum > 0) {
+        const cur = cxMap.get(n.id);
+        const target = sum / wSum;
+        desired.set(n.id, cur + (target - cur) * (n.isDummy ? 0.85 : 0.65));
+      } else {
+        desired.set(n.id, cxMap.get(n.id));
+      }
+    }
+    for (const n of arr) cxMap.set(n.id, desired.get(n.id));
+    packRow(arr);
+  };
+
+  for (let iter = 0; iter < 18; iter++) {
+    for (let i = 1; i < levels.length; i++) relaxLayer(levels[i], "down");
+    for (let i = levels.length - 2; i >= 0; i--) relaxLayer(levels[i], "up");
+    for (let i = 0; i < levels.length; i++) relaxLayer(levels[i], "both");
+  }
+
+  // Normalize coordinates into positive canvas space
+  let minLeft = Infinity;
+  let maxRight = -Infinity;
+  for (const n of allItems.values()) {
+    const cx = cxMap.get(n.id) || 0;
+    const left = cx - n.w / 2;
+    const right = cx + n.w / 2;
+    if (left < minLeft) minLeft = left;
+    if (right > maxRight) maxRight = right;
+  }
+  const shiftX = PAD_X - minLeft;
+  const contentW = maxRight - minLeft;
+  const canvasW = Math.max(920, contentW + PAD_X * 1.65);
+  const extraCenterShift = Math.max(0, (canvasW - (contentW + PAD_X * 1.65)) / 2);
+
+  const posMap = new Map();
+  const rows = [];
+  levels.forEach((lvl, rowIdx) => {
+    const y = PAD_Y + rowIdx * ROW_STEP;
+    rows.push({ level: lvl, y, cy: y + NODE_H / 2 });
+    for (const n of layerMap.get(lvl)) {
+      const cx = (cxMap.get(n.id) || 0) + shiftX + extraCenterShift;
+      const cy = y + NODE_H / 2;
+      posMap.set(n.id, {
+        ...n,
+        cx,
+        cy,
+        x: cx - n.w / 2,
+        y: n.isDummy ? cy : y,
+      });
+    }
+  });
+
+  const canvasH = Math.max(500, PAD_Y * 2 + (levels.length - 1) * ROW_STEP + NODE_H);
+
+  // Build smooth multi-segment calligraphic Bézier paths for every logical edge
+  const buildSplinePath = (pts) => {
+    if (pts.length < 2) return "";
+    if (pts.length === 2) {
+      const [p0, p1] = pts;
+      const dy = p1.y - p0.y;
+      const c = Math.max(36, dy * 0.48);
+      return `M ${p0.x.toFixed(1)} ${p0.y.toFixed(1)} C ${p0.x.toFixed(1)} ${(p0.y + c).toFixed(1)}, ${p1.x.toFixed(1)} ${(p1.y - c).toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    }
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const dy = p1.y - p0.y;
+      const c = Math.max(28, dy * 0.46);
+      d += ` C ${p0.x.toFixed(1)} ${(p0.y + c).toFixed(1)}, ${p1.x.toFixed(1)} ${(p1.y - c).toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    }
+    return d;
+  };
+
+  const positionedEdges = edgeChains
+    .map(({ edge, chain }) => {
+      const pts = [];
+      for (let i = 0; i < chain.length; i++) {
+        const p = posMap.get(chain[i]);
+        if (!p) return null;
+        if (i === 0) pts.push({ x: p.cx, y: p.y + p.h });
+        else if (i === chain.length - 1) pts.push({ x: p.cx, y: p.y });
+        else pts.push({ x: p.cx, y: p.cy });
+      }
+      const startPt = pts[0];
+      const endPt = pts[pts.length - 1];
+      return {
+        ...edge,
+        d: buildSplinePath(pts),
+        x1: startPt.x,
+        y1: startPt.y,
+        x2: endPt.x,
+        y2: endPt.y,
+      };
+    })
+    .filter(Boolean);
+
+  const positionedNodes = Array.from(posMap.values()).filter((n) => !n.isDummy);
+  const focusNode = posMap.get(graph.focus_id) || positionedNodes[0];
+
+  let bMinX = Infinity,
+    bMaxX = -Infinity,
+    bMinY = Infinity,
+    bMaxY = -Infinity;
+  for (const n of positionedNodes) {
+    if (n.x < bMinX) bMinX = n.x;
+    if (n.x + n.w > bMaxX) bMaxX = n.x + n.w;
+    if (n.y < bMinY) bMinY = n.y;
+    if (n.y + n.h > bMaxY) bMaxY = n.y + n.h;
+  }
+
+  return {
+    nodes: positionedNodes,
+    edges: positionedEdges,
+    rows,
+    width: canvasW,
+    height: canvasH,
+    crossings: bestCross,
+    focusPos: focusNode ? { x: focusNode.cx, y: focusNode.cy } : { x: canvasW / 2, y: canvasH / 2 },
+    bounds: {
+      minX: Number.isFinite(bMinX) ? bMinX : 0,
+      maxX: Number.isFinite(bMaxX) ? bMaxX : canvasW,
+      minY: Number.isFinite(bMinY) ? bMinY : 0,
+      maxY: Number.isFinite(bMaxY) ? bMaxY : canvasH,
+    },
+  };
+}
+
+function generationLabel(level) {
+  if (level === 0) return "Subject";
+  if (level === -1) return "Advisor";
+  if (level === -2) return "Grand-Advisor";
+  if (level < -2) return `Gen ${level}`;
+  if (level === 1) return "Students";
+  return `Gen +${level}`;
+}
+
+/**
+ * Interactive Kraft-Paper Family Tree SVG Canvas.
+ * - Crossing-minimized Sugiyama DAG layout with smooth multi-segment calligraphic branches
+ * - Full ancestor/descendant lineage path highlighting on hover
+ * - Native non-passive single-finger touch pan & two-finger pinch zoom for mobile
  */
 export default function GenealogyGraph({
   graph,
@@ -23,7 +480,7 @@ export default function GenealogyGraph({
   transformRef.current = transform;
 
   const gestureRef = useRef({
-    mode: null, // 'mouse' | 'pan' | 'pinch'
+    mode: null,
     startX: 0,
     startY: 0,
     tx: 0,
@@ -39,80 +496,93 @@ export default function GenealogyGraph({
   const onSelectRef = useRef(onSelectScholar);
   onSelectRef.current = onSelectScholar;
 
-  const layout = useMemo(() => {
-    if (!graph || !graph.nodes || graph.nodes.length === 0) {
-      return { nodes: [], edges: [], width: 900, height: 480, focusPos: { x: 450, y: 240 } };
+  const layout = useMemo(() => computePedigreeLayout(graph), [graph]);
+
+  // Precompute full ancestor & descendant reachability from hovered node for graceful lineage highlighting
+  const highlightedSet = useMemo(() => {
+    if (!hoveredId) return null;
+    const up = new Map();
+    const down = new Map();
+    for (const e of layout.edges) {
+      if (!up.has(e.target)) up.set(e.target, []);
+      up.get(e.target).push(e.source);
+      if (!down.has(e.source)) down.set(e.source, []);
+      down.get(e.source).push(e.target);
     }
+    const nodes = new Set([hoveredId]);
+    const edgeKeys = new Set();
 
-    const byLevel = new Map();
-    for (const n of graph.nodes) {
-      if (!byLevel.has(n.level)) byLevel.set(n.level, []);
-      byLevel.get(n.level).push(n);
+    // Walk ancestors
+    const qUp = [hoveredId];
+    while (qUp.length) {
+      const cur = qUp.pop();
+      for (const p of up.get(cur) || []) {
+        edgeKeys.add(`${p}->${cur}`);
+        if (!nodes.has(p)) {
+          nodes.add(p);
+          qUp.push(p);
+        }
+      }
     }
-
-    const sortedLevels = Array.from(byLevel.keys()).sort((a, b) => a - b);
-    const nodeW = 204;
-    const nodeH = 64;
-    const gapX = 26;
-    const gapY = 86;
-
-    let maxRowWidth = 0;
-    for (const lvl of sortedLevels) {
-      const arr = byLevel.get(lvl);
-      arr.sort((a, b) => {
-        if (a.is_focus) return -1;
-        if (b.is_focus) return 1;
-        return (a.year || 9999) - (b.year || 9999) || a.name.localeCompare(b.name);
-      });
-      const rowW = arr.length * (nodeW + gapX) - gapX;
-      if (rowW > maxRowWidth) maxRowWidth = rowW;
+    // Walk descendants
+    const qDown = [hoveredId];
+    while (qDown.length) {
+      const cur = qDown.pop();
+      for (const c of down.get(cur) || []) {
+        edgeKeys.add(`${cur}->${c}`);
+        if (!nodes.has(c)) {
+          nodes.add(c);
+          qDown.push(c);
+        }
+      }
     }
+    return { nodes, edgeKeys };
+  }, [hoveredId, layout.edges]);
 
-    const canvasW = Math.max(920, maxRowWidth + 140);
-    const canvasH = Math.max(480, sortedLevels.length * (nodeH + gapY) + 120);
-    const posMap = new Map();
-
-    sortedLevels.forEach((lvl, rowIdx) => {
-      const arr = byLevel.get(lvl);
-      const rowW = arr.length * (nodeW + gapX) - gapX;
-      const startX = (canvasW - rowW) / 2;
-      const y = 56 + rowIdx * (nodeH + gapY);
-      arr.forEach((n, i) => {
-        const x = startX + i * (nodeW + gapX);
-        posMap.set(n.id, { ...n, x, y, w: nodeW, h: nodeH, cx: x + nodeW / 2, cy: y + nodeH / 2 });
-      });
+  const fitAll = () => {
+    const el = containerRef.current;
+    if (!el || !layout.bounds) return;
+    const vw = el.clientWidth || 880;
+    const vh = el.clientHeight || 540;
+    const bw = Math.max(240, layout.bounds.maxX - layout.bounds.minX + 140);
+    const bh = Math.max(160, layout.bounds.maxY - layout.bounds.minY + 90);
+    const k = Math.max(0.24, Math.min(1.02, Math.min((vw - 36) / bw, (vh - 36) / bh)));
+    const midX = (layout.bounds.minX + layout.bounds.maxX) / 2;
+    const midY = (layout.bounds.minY + layout.bounds.maxY) / 2;
+    setTransform({
+      k,
+      x: vw / 2 - midX * k,
+      y: vh / 2 - midY * k,
     });
-
-    const positionedNodes = Array.from(posMap.values());
-    const positionedEdges = (graph.edges || [])
-      .map((e) => {
-        const src = posMap.get(e.source);
-        const tgt = posMap.get(e.target);
-        if (!src || !tgt) return null;
-        return { ...e, src, tgt };
-      })
-      .filter(Boolean);
-
-    const focusNode = posMap.get(graph.focus_id) || positionedNodes[0];
-    return {
-      nodes: positionedNodes,
-      edges: positionedEdges,
-      width: canvasW,
-      height: canvasH,
-      focusPos: focusNode ? { x: focusNode.cx, y: focusNode.cy } : { x: canvasW / 2, y: canvasH / 2 },
-    };
-  }, [graph]);
+  };
 
   const centerOnFocus = () => {
     const el = containerRef.current;
     if (!el || !layout.focusPos) return;
-    const vw = el.clientWidth || 860;
-    const vh = el.clientHeight || 500;
+    const vw = el.clientWidth || 880;
+    const vh = el.clientHeight || 540;
     const isMobile = vw < 640;
-    const k = isMobile ? 0.78 : layout.nodes.length > 24 ? 0.85 : 0.96;
+
+    // If the entire tree already fits comfortably, show it framed cleanly; otherwise focus nicely on the subject
+    const bw = Math.max(240, layout.bounds.maxX - layout.bounds.minX + 130);
+    const bh = Math.max(160, layout.bounds.maxY - layout.bounds.minY + 90);
+    const fitK = Math.min((vw - 32) / bw, (vh - 32) / bh);
+    if (fitK >= (isMobile ? 0.56 : 0.72) && layout.nodes.length <= 28) {
+      const k = Math.min(0.98, fitK);
+      const midX = (layout.bounds.minX + layout.bounds.maxX) / 2;
+      const midY = (layout.bounds.minY + layout.bounds.maxY) / 2;
+      setTransform({
+        k,
+        x: vw / 2 - midX * k,
+        y: vh / 2 - midY * k,
+      });
+      return;
+    }
+
+    const k = isMobile ? 0.74 : 0.9;
     setTransform({
       x: vw / 2 - layout.focusPos.x * k,
-      y: vh * 0.56 - layout.focusPos.y * k,
+      y: vh * 0.58 - layout.focusPos.y * k,
       k,
     });
   };
@@ -178,7 +648,7 @@ export default function GenealogyGraph({
         e.preventDefault();
         const [t1, t2] = [e.touches[0], e.touches[1]];
         const dist = getDist(t1, t2);
-        const nextK = Math.max(0.32, Math.min(2.2, g.pinchK * (dist / g.pinchDist)));
+        const nextK = Math.max(0.22, Math.min(2.2, g.pinchK * (dist / g.pinchDist)));
         const scaleRatio = nextK / g.pinchK;
         setTransform({
           k: nextK,
@@ -205,7 +675,7 @@ export default function GenealogyGraph({
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
       setTransform((prev) => {
-        const nextK = Math.max(0.32, Math.min(2.2, prev.k * factor));
+        const nextK = Math.max(0.22, Math.min(2.2, prev.k * factor));
         return {
           k: nextK,
           x: mx - ((mx - prev.x) * nextK) / prev.k,
@@ -269,42 +739,51 @@ export default function GenealogyGraph({
     URL.revokeObjectURL(url);
   };
 
-  const getNodeStyle = (n) => {
+  const getNodeTheme = (n) => {
     if (n.is_focus) {
       return {
-        fill: "#6D2323",
-        stroke: "#461414",
-        innerStroke: "rgba(248, 242, 226, 0.35)",
-        text: "#FAF2DF",
-        sub: "#E6D4B8",
+        fill: "url(#cartouche-focus)",
+        stroke: "#3D1010",
+        innerStroke: "rgba(232, 198, 134, 0.58)",
+        accent: "#D8B373",
+        divider: "rgba(232, 198, 134, 0.32)",
+        text: "#FBF2DF",
+        sub: "#E6CFA6",
       };
     }
     if (n.verification_status === "verified_dissertation") {
       return {
-        fill: "#F9F4E6",
-        stroke: "#265944",
-        innerStroke: "rgba(38, 89, 68, 0.24)",
-        text: "#241B12",
-        sub: "#265944",
+        fill: "url(#cartouche-verified)",
+        stroke: "#21523F",
+        innerStroke: "rgba(33, 82, 63, 0.3)",
+        accent: "#21523F",
+        divider: "rgba(33, 82, 63, 0.22)",
+        text: "#1E140B",
+        sub: "#21523F",
       };
     }
     return {
-      fill: "#FAF4E4",
-      stroke: "#8C7355",
-      innerStroke: "rgba(140, 115, 85, 0.26)",
-      text: "#241B12",
-      sub: "#6E5C47",
+      fill: "url(#cartouche-kraft)",
+      stroke: "#6E4F30",
+      innerStroke: "rgba(110, 79, 48, 0.28)",
+      accent: "#8C622B",
+      divider: "rgba(110, 79, 48, 0.2)",
+      text: "#22160C",
+      sub: "#5B422A",
     };
   };
 
   const truncate = (str, n) => (str && str.length > n ? str.slice(0, n - 1) + "…" : str || "");
 
+  const guideLeft = Math.max(16, layout.bounds.minX - 96);
+  const guideRight = layout.bounds.maxX + 54;
+
   return (
     <section className="tree-frame" aria-label="Academic Family Tree">
       <div className="tree-toolbar">
-        <span className="tree-toolbar-title">Pedigree Chart</span>
+        <span className="tree-toolbar-title">Pedigree Scroll</span>
         <div className="tree-controls">
-          <label style={{ fontSize: "0.82rem", color: "var(--ink-muted)" }}>
+          <label style={{ fontSize: "0.82rem", color: "var(--ink-body)" }}>
             Ancestors{" "}
             <select
               className="parchment-select"
@@ -317,7 +796,7 @@ export default function GenealogyGraph({
               ))}
             </select>
           </label>
-          <label style={{ fontSize: "0.82rem", color: "var(--ink-muted)" }}>
+          <label style={{ fontSize: "0.82rem", color: "var(--ink-body)" }}>
             Descendants{" "}
             <select
               className="parchment-select"
@@ -339,13 +818,16 @@ export default function GenealogyGraph({
           </button>
           <button
             className="btn btn-xs"
-            onClick={() => setTransform((p) => ({ ...p, k: Math.max(0.32, p.k * 0.85) }))}
+            onClick={() => setTransform((p) => ({ ...p, k: Math.max(0.22, p.k * 0.85) }))}
             aria-label="Zoom out"
           >
             −
           </button>
           <button className="btn btn-xs" onClick={centerOnFocus}>
             Center
+          </button>
+          <button className="btn btn-xs" onClick={fitAll}>
+            Fit All
           </button>
           <button className="btn btn-xs" onClick={handleExportSvg}>
             SVG
@@ -367,98 +849,224 @@ export default function GenealogyGraph({
           </div>
         ) : (
           <svg ref={svgRef} width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              {/* Tactile warm paper shadow lifting cartouches off the kraft scroll */}
+              <filter id="plaque-shadow" x="-12%" y="-14%" width="124%" height="136%">
+                <feDropShadow dx="0" dy="3.5" stdDeviation="3.2" floodColor="#2C1A0B" floodOpacity="0.24" />
+              </filter>
+              <filter id="plaque-shadow-focus" x="-14%" y="-16%" width="128%" height="142%">
+                <feDropShadow dx="0" dy="5" stdDeviation="4.5" floodColor="#241007" floodOpacity="0.36" />
+              </filter>
+              <linearGradient id="cartouche-focus" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#722323" />
+                <stop offset="100%" stopColor="#4E1515" />
+              </linearGradient>
+              <linearGradient id="cartouche-verified" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#F5EAD2" />
+                <stop offset="100%" stopColor="#E6D2AE" />
+              </linearGradient>
+              <linearGradient id="cartouche-kraft" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#F0E1C2" />
+                <stop offset="100%" stopColor="#DEC59B" />
+              </linearGradient>
+            </defs>
+
             <g transform={`translate(${transform.x}, ${transform.y}) scale(${transform.k})`}>
-              {/* Organic Sepia Ink Family Tree Branches */}
+              {/* Faint archival generation rules & marginalia */}
+              {layout.rows.map((row) => (
+                <g key={`row-${row.level}`} pointerEvents="none">
+                  <line
+                    x1={guideLeft}
+                    y1={row.cy}
+                    x2={guideRight}
+                    y2={row.cy}
+                    stroke="#5C3D1E"
+                    strokeOpacity={row.level === 0 ? 0.17 : 0.08}
+                    strokeWidth={row.level === 0 ? 1 : 0.8}
+                    strokeDasharray={row.level === 0 ? "4 4" : "2 5"}
+                  />
+                  <text
+                    x={guideLeft}
+                    y={row.cy - 6}
+                    fontSize="9.5"
+                    letterSpacing="0.14em"
+                    fontFamily="Cinzel, Georgia, serif"
+                    fill="#4E341A"
+                    fillOpacity={row.level === 0 ? 0.72 : 0.48}
+                    style={{ textTransform: "uppercase" }}
+                  >
+                    {generationLabel(row.level)}
+                  </text>
+                </g>
+              ))}
+
+              {/* Smooth Crossing-Minimized Calligraphic Ink Branches */}
               {layout.edges.map((e, idx) => {
-                const x1 = e.src.cx;
-                const y1 = e.src.y + e.src.h;
-                const x2 = e.tgt.cx;
-                const y2 = e.tgt.y;
-                const midY = (y1 + y2) / 2;
                 const isVerified = e.source_type === "dissertation_verified";
-                const isHighlighted = hoveredId && (e.source === hoveredId || e.target === hoveredId);
+                const isInPath = highlightedSet ? highlightedSet.edgeKeys.has(e.key) : false;
+                const dimmed = Boolean(highlightedSet && !isInPath);
+                const strokeColor = isInPath
+                  ? "#641E1E"
+                  : isVerified
+                  ? "#21523F"
+                  : "#684B2C";
                 return (
-                  <g key={`${e.source}-${e.target}-${idx}`}>
+                  <g key={`${e.key}-${idx}`}>
+                    {/* Soft warm kraft-ink under-halo so crossing intersections read cleanly if any exist */}
                     <path
-                      d={`M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`}
+                      d={e.d}
                       fill="none"
-                      stroke={isVerified ? "#265944" : isHighlighted ? "#6D2323" : "#8A7152"}
-                      strokeWidth={isHighlighted ? 2.2 : isVerified ? 1.75 : 1.3}
-                      opacity={hoveredId && !isHighlighted ? 0.3 : 0.88}
+                      stroke="#D9BC8E"
+                      strokeWidth={isInPath ? 5.2 : 3.8}
+                      strokeLinecap="round"
+                      opacity={dimmed ? 0.15 : 0.72}
                     />
+                    <path
+                      d={e.d}
+                      fill="none"
+                      stroke={strokeColor}
+                      strokeWidth={isInPath ? 2.4 : isVerified ? 1.85 : 1.4}
+                      strokeLinecap="round"
+                      opacity={dimmed ? 0.18 : 0.9}
+                    />
+                    {/* Delicate exit finial dot on advisor */}
                     <circle
-                      cx={x2}
-                      cy={y2}
-                      r={2.4}
-                      fill={isVerified ? "#265944" : "#8A7152"}
-                      opacity={hoveredId && !isHighlighted ? 0.3 : 0.9}
+                      cx={e.x1}
+                      cy={e.y1}
+                      r={2.1}
+                      fill={strokeColor}
+                      opacity={dimmed ? 0.18 : 0.85}
+                    />
+                    {/* Small engraved arrowhead / diamond terminal into student */}
+                    <polygon
+                      points={`${e.x2},${e.y2 - 0.5} ${e.x2 - 3.6},${e.y2 - 6.5} ${e.x2 + 3.6},${e.y2 - 6.5}`}
+                      fill={strokeColor}
+                      opacity={dimmed ? 0.18 : 0.92}
                     />
                   </g>
                 );
               })}
 
-              {/* Engraved Pedigree Cartouche Nodes */}
+              {/* Engraved Kraft Cartouche Scholar Plaques */}
               {layout.nodes.map((n) => {
-                const st = getNodeStyle(n);
+                const st = getNodeTheme(n);
                 const isHov = hoveredId === n.id;
+                const isInPath = highlightedSet ? highlightedSet.nodes.has(n.id) : true;
+                const dimmed = Boolean(highlightedSet && !isInPath);
+                const isVerified = n.verification_status === "verified_dissertation";
+
                 return (
                   <g
                     key={n.id}
                     data-node-id={n.id}
                     transform={`translate(${n.x}, ${n.y})`}
-                    style={{ cursor: "pointer" }}
+                    style={{ cursor: "pointer", transition: "opacity 0.15s ease" }}
+                    opacity={dimmed ? 0.34 : 1}
                     onMouseEnter={() => setHoveredId(n.id)}
                     onMouseLeave={() => setHoveredId(null)}
                   >
-                    {/* Outer plaque */}
+                    {/* Main paper cartouche with warm shadow */}
                     <rect
                       width={n.w}
                       height={n.h}
-                      rx={4}
+                      rx={3.5}
                       fill={st.fill}
-                      stroke={isHov ? "#6D2323" : st.stroke}
-                      strokeWidth={n.is_focus || isHov ? 1.8 : 1.15}
+                      stroke={isHov ? "#641E1E" : st.stroke}
+                      strokeWidth={n.is_focus || isHov ? 1.9 : 1.15}
+                      filter={n.is_focus ? "url(#plaque-shadow-focus)" : "url(#plaque-shadow)"}
                     />
-                    {/* Hairline engraved inner frame */}
+                    {/* Top archival accent band for thesis-verified & focus plaques */}
+                    {(n.is_focus || isVerified) && (
+                      <line
+                        x1={8}
+                        y1={4}
+                        x2={n.w - 8}
+                        y2={4}
+                        stroke={st.accent}
+                        strokeWidth={n.is_focus ? 1.4 : 1.6}
+                        strokeOpacity={n.is_focus ? 0.72 : 0.65}
+                      />
+                    )}
+                    {/* Hairline engraved double border */}
                     <rect
-                      x={3.5}
-                      y={3.5}
-                      width={n.w - 7}
-                      height={n.h - 7}
+                      x={4}
+                      y={4}
+                      width={n.w - 8}
+                      height={n.h - 8}
                       rx={2}
                       fill="none"
                       stroke={st.innerStroke}
                       strokeWidth={0.8}
                     />
-                    {/* Verified dissertation seal dot */}
-                    {n.verification_status === "verified_dissertation" && !n.is_focus && (
-                      <circle cx={n.w - 13} cy={14} r={3.5} fill="#265944" />
+                    {/* Subtle brass/sepia corner dots */}
+                    <circle cx={8} cy={8} r={1.15} fill={st.accent} opacity={0.65} />
+                    <circle cx={n.w - 8} cy={8} r={1.15} fill={st.accent} opacity={0.65} />
+                    <circle cx={8} cy={n.h - 8} r={1.15} fill={st.accent} opacity={0.65} />
+                    <circle cx={n.w - 8} cy={n.h - 8} r={1.15} fill={st.accent} opacity={0.65} />
+
+                    {/* Focus crown diamond flourish */}
+                    {n.is_focus && (
+                      <polygon
+                        points={`${n.w / 2},-4.5 ${n.w / 2 + 4.5},0 ${n.w / 2},4.5 ${n.w / 2 - 4.5},0`}
+                        fill="#D8B373"
+                        stroke="#4E1515"
+                        strokeWidth={0.9}
+                      />
                     )}
+
+                    {/* Verified official thesis seal glyph */}
+                    {isVerified && !n.is_focus && (
+                      <text
+                        x={n.w - 13}
+                        y={17}
+                        textAnchor="middle"
+                        fontSize="10"
+                        fill="#21523F"
+                      >
+                        ✦
+                      </text>
+                    )}
+
+                    {/* Scholar Name */}
                     <text
                       x={n.w / 2}
-                      y={26}
+                      y={27}
                       textAnchor="middle"
-                      fontSize="14"
-                      fontWeight="600"
+                      fontSize="14.5"
+                      fontWeight="700"
                       fontFamily="Cormorant Garamond, Georgia, serif"
                       fill={st.text}
                     >
-                      {truncate(n.name, 25)}
+                      {truncate(n.name, 26)}
                     </text>
+
+                    {/* Delicate separator hairline */}
+                    <line
+                      x1={28}
+                      y1={35}
+                      x2={n.w - 28}
+                      y2={35}
+                      stroke={st.divider}
+                      strokeWidth={0.75}
+                    />
+
+                    {/* University */}
                     <text
                       x={n.w / 2}
-                      y={43}
+                      y={49}
                       textAnchor="middle"
                       fontSize="11"
                       fontStyle="italic"
                       fontFamily="EB Garamond, Georgia, serif"
                       fill={st.sub}
                     >
-                      {truncate(n.university || "Institution unrecorded", 28)}
+                      {truncate(n.university || "Institution unrecorded", 30)}
                     </text>
+
+                    {/* Year & student count */}
                     <text
                       x={n.w / 2}
-                      y={56}
+                      y={63}
                       textAnchor="middle"
                       fontSize="10"
                       fontFamily="EB Garamond, Georgia, serif"
@@ -466,7 +1074,9 @@ export default function GenealogyGraph({
                       opacity={0.9}
                     >
                       {n.year ? n.year : "—"}
-                      {n.student_count > 0 ? ` · ${n.student_count} ${n.student_count === 1 ? "student" : "students"}` : ""}
+                      {n.student_count > 0
+                        ? ` · ${n.student_count.toLocaleString()} ${n.student_count === 1 ? "student" : "students"}`
+                        : ""}
                     </text>
                   </g>
                 );
@@ -479,20 +1089,20 @@ export default function GenealogyGraph({
       <div className="tree-legend-bar">
         <div className="legend-items">
           <span>
-            <span className="legend-swatch" style={{ background: "#6D2323" }} />
+            <span className="legend-swatch" style={{ background: "#641E1E" }} />
             Selected Scholar
           </span>
           <span>
-            <span className="legend-swatch" style={{ background: "#265944" }} />
-            Thesis-Verified
+            <span className="legend-swatch" style={{ background: "#21523F" }} />
+            ✦ Official Thesis Verified
           </span>
           <span>
-            <span className="legend-swatch" style={{ background: "#8C7355" }} />
+            <span className="legend-swatch" style={{ background: "#6E4F30" }} />
             Historical Record
           </span>
         </div>
         <span style={{ fontStyle: "italic" }}>
-          Drag to pan · Pinch or scroll to zoom · Tap any name
+          Drag to pan · Pinch or scroll to zoom · Hover to trace lineage · Tap any name
         </span>
       </div>
     </section>

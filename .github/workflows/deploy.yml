@@ -26,16 +26,41 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Build Mega-Scale v5 Genealogy Dataset (11 Official Thesis Repos)
+      - name: Prepare Mega-Scale 586K+ Genealogy Dataset
         run: |
-          pip install pypdf
-          python3 -u backend/scripts/build_full_scale.py
+          NEEDS_REBUILD="false"
+          if [ "${{ github.event_name }}" != "push" ]; then
+            NEEDS_REBUILD="true"
+          elif git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -qE '^(backend/)'; then
+            NEEDS_REBUILD="true"
+          fi
+
+          if [ "$NEEDS_REBUILD" = "false" ]; then
+            echo "Frontend-only update detected; reusing live 586K+ bundles from GitHub Pages..."
+            mkdir -p frontend/public/data
+            if curl -fsSL https://zlyfunction.github.io/math-lineage/data/core.json.gz -o frontend/public/data/core.json.gz && \
+               curl -fsSL https://zlyfunction.github.io/math-lineage/data/edges.json.gz -o frontend/public/data/edges.json.gz && \
+               curl -fsSL https://zlyfunction.github.io/math-lineage/data/theses.json.gz -o frontend/public/data/theses.json.gz; then
+              echo "Downloaded live bundles successfully."
+            else
+              echo "Live bundle fetch failed; falling back to full rebuild..."
+              NEEDS_REBUILD="true"
+            fi
+          fi
+
+          if [ "$NEEDS_REBUILD" = "true" ]; then
+            pip install pypdf
+            python3 -u backend/scripts/build_full_scale.py
+          fi
+
           python3 -c "
           import gzip, json
           from collections import deque
@@ -62,7 +87,7 @@ jobs:
           assert len(vis) - 1 > 100000, f'Euler descendants too low: {len(vis)-1}'
           t_idx = mgp_to_idx['43967']
           assert len(stu.get(t_idx, [])) >= 25, f'Terence Tao students too low: {len(stu.get(t_idx, []))}'
-          print('CI v5 verified:', len(core['n']), 'scholars,', len(edges['a']), 'edges,', len(theses['d']), 'theses | Euler desc=', len(vis)-1, '| Tao stu=', len(stu.get(t_idx, [])))
+          print('CI verified:', len(core['n']), 'scholars,', len(edges['a']), 'edges,', len(theses['d']), 'theses | Euler desc=', len(vis)-1, '| Tao stu=', len(stu.get(t_idx, [])))
           "
 
       - name: Setup Node

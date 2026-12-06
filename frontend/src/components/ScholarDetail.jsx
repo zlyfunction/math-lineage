@@ -66,7 +66,7 @@ export default function ScholarDetail({ scholarId, onSelectScholar, onBack, onOp
           ← Index
         </button>
         <button className="btn btn-xs" onClick={() => onOpenPathWith(scholar)} id="btn-trace-path-from-scholar">
-          Trace Lineage Path →
+          Compare with Another Scholar →
         </button>
       </div>
 

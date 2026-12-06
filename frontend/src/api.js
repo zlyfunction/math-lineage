@@ -106,6 +106,10 @@ export const api = {
     return localEngine.findPath(fromId, toId);
   },
 
+  async findRelation(fromId, toId, options = {}) {
+    return localEngine.findRelation(fromId, toId, options);
+  },
+
   async verifyDissertation(identifier, sourceHint = null) {
     if ((await detectMode()) === "backend") {
       return backendRequest("/verify-dissertation", {

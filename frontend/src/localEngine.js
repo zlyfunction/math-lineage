@@ -934,7 +934,7 @@ export const localEngine = {
       const prev = parentNode[cur];
       const rel = parentRel[cur] === 1 ? "advised" : "advised_by";
       const stuIdx = rel === "advised" ? cur : prev;
-      const th = st.theses[String(stuIdx)] || null;
+      const th = decodeThesis(st, stuIdx);
       stepsRev.push({
         from_id: prev + 1,
         to_id: cur + 1,
@@ -952,6 +952,295 @@ export const localEngine = {
       distance: stepsRev.length,
       nodes: pathIdx.map((idx) => scholarSummary(st, idx)),
       steps: stepsRev.reverse(),
+    };
+  },
+
+  /**
+   * Compute academic relationship between two scholars:
+   * - Traces all ancestors of both scholars to find true Lowest Common Ancestors (common roots).
+   * - Builds the exact relative pedigree DAG from the common root(s) downward to both scholars.
+   * - Also includes shortest undirected mentorship chain as companion reference.
+   */
+  async findRelation(fromId, toId, options = {}) {
+    const st = await ensureLocalStore();
+    const fIdx = Number(fromId) - 1;
+    const tIdx = Number(toId) - 1;
+    if (fIdx < 0 || fIdx >= st.N || tIdx < 0 || tIdx >= st.N) {
+      return { found_common_ancestor: false, from: null, to: null, common_roots: [], all_lcas: [], graph: null, shortest_path: null };
+    }
+
+    const fromSummary = scholarSummary(st, fIdx);
+    const toSummary = scholarSummary(st, tIdx);
+    const shortestPath = await this.findPath(fromId, toId);
+
+    const ordinal = (k) => {
+      const mod100 = k % 100;
+      if (mod100 >= 11 && mod100 <= 13) return `${k}th`;
+      const mod10 = k % 10;
+      if (mod10 === 1) return `${k}st`;
+      if (mod10 === 2) return `${k}nd`;
+      if (mod10 === 3) return `${k}rd`;
+      return `${k}th`;
+    };
+
+    const describeKinship = (m, n, nameA, nameB) => {
+      if (m === 0 && n === 0) return { label: "Same Scholar", detail: `${nameA} is the same mathematician.` };
+      if (m === 0 && n === 1) return { label: "Direct Doctoral Advisor", detail: `${nameA} directly advised ${nameB}.` };
+      if (m === 1 && n === 0) return { label: "Direct Doctoral Student", detail: `${nameB} directly advised ${nameA}.` };
+      if (m === 0 && n === 2) return { label: "Doctoral Grand-Advisor", detail: `${nameA} is 2 generations above ${nameB}.` };
+      if (m === 2 && n === 0) return { label: "Doctoral Grand-Student", detail: `${nameB} is 2 generations above ${nameA}.` };
+      if (m === 0) return { label: "Direct Academic Ancestor", detail: `${nameA} is ${n} generations above ${nameB}.` };
+      if (n === 0) return { label: "Direct Academic Descendant", detail: `${nameB} is ${m} generations above ${nameA}.` };
+      if (m === 1 && n === 1) return { label: "Academic Siblings", detail: `${nameA} and ${nameB} share the same doctoral advisor.` };
+      const minG = Math.min(m, n);
+      const diff = Math.abs(m - n);
+      if (minG === 1) {
+        return {
+          label: diff === 1 ? "Academic Avuncular Kin" : "Collateral Academic Kin",
+          detail: `${nameA} is ${m} ${m === 1 ? "generation" : "generations"} below the common root; ${nameB} is ${n} ${n === 1 ? "generation" : "generations"} below.`,
+        };
+      }
+      const deg = ordinal(minG - 1);
+      const label = diff === 0 ? `Academic ${deg} Cousins` : `Academic ${deg} Cousins, ${diff}× Removed`;
+      return {
+        label,
+        detail: `${nameA} is ${m} generations below the common root; ${nameB} is ${n} generations below.`,
+      };
+    };
+
+    // Upward BFS from a scholar to all ancestors (with minimum upward distance)
+    const collectAncestors = (startIdx) => {
+      const dist = new Map([[startIdx, 0]]);
+      const q = [startIdx];
+      let head = 0;
+      while (head < q.length) {
+        const cur = q[head++];
+        const d = dist.get(cur);
+        for (let p = st.advOff[cur]; p < st.advOff[cur + 1]; p++) {
+          const ai = st.advData[p];
+          if (!dist.has(ai)) {
+            dist.set(ai, d + 1);
+            q.push(ai);
+          }
+        }
+      }
+      return dist;
+    };
+
+    const distA = collectAncestors(fIdx);
+    const distB = collectAncestors(tIdx);
+
+    const commonSet = new Set();
+    for (const idx of distA.keys()) {
+      if (distB.has(idx)) commonSet.add(idx);
+    }
+
+    if (commonSet.size === 0) {
+      return {
+        found_common_ancestor: false,
+        from: fromSummary,
+        to: toSummary,
+        relationship_label: shortestPath?.found ? "Connected via Shared Descendants / Lateral Chain" : "No Common Ancestor Found",
+        relationship_detail: shortestPath?.found
+          ? `${fromSummary.name} and ${toSummary.name} share no recorded doctoral ancestor, but are connected laterally across ${shortestPath.distance} steps.`
+          : `No common doctoral ancestor recorded between ${fromSummary.name} and ${toSummary.name}.`,
+        common_roots: [],
+        all_lcas: [],
+        total_common_ancestors: 0,
+        graph: null,
+        shortest_path: shortestPath,
+      };
+    }
+
+    // True Lowest Common Ancestors (LCAs): common ancestors with no student also in commonSet
+    let lcas = [];
+    for (const c of commonSet) {
+      let hasCommonChild = false;
+      for (let p = st.stuOff[c]; p < st.stuOff[c + 1]; p++) {
+        const si = st.stuData[p];
+        if (si !== c && commonSet.has(si)) {
+          hasCommonChild = true;
+          break;
+        }
+      }
+      if (!hasCommonChild) lcas.push(c);
+    }
+    if (lcas.length === 0) {
+      lcas = Array.from(commonSet);
+    }
+
+    lcas.sort((a, b) => {
+      const sa = distA.get(a) + distB.get(a);
+      const sb = distA.get(b) + distB.get(b);
+      if (sa !== sb) return sa - sb;
+      const ma = Math.max(distA.get(a), distB.get(a));
+      const mb = Math.max(distA.get(b), distB.get(b));
+      if (ma !== mb) return ma - mb;
+      return st.stuDeg[b] - st.stuDeg[a] || st.n[a].localeCompare(st.n[b]);
+    });
+
+    const minSpan = distA.get(lcas[0]) + distB.get(lcas[0]);
+    const includeAllLcas = Boolean(options.includeAllLcas);
+    const selectedRoots = includeAllLcas
+      ? lcas.slice(0, 5)
+      : lcas.filter((c) => distA.get(c) + distB.get(c) === minSpan).slice(0, 3);
+    const selectedRootSet = new Set(selectedRoots);
+
+    // Collect all nodes & directed edges on shortest downward paths from root -> target
+    const subNodeSet = new Set([fIdx, tIdx, ...selectedRoots]);
+    const subEdgeMap = new Map(); // "u->v" -> { source, target, source_type }
+
+    const collectShortestBranch = (rootIdx, targetIdx, ancDistMap) => {
+      if (rootIdx === targetIdx) return;
+      // Forward BFS from rootIdx restricted to ancestors of targetIdx
+      const dFromRoot = new Map([[rootIdx, 0]]);
+      const q = [rootIdx];
+      let head = 0;
+      while (head < q.length) {
+        const u = q[head++];
+        const du = dFromRoot.get(u);
+        if (u === targetIdx) continue;
+        for (let p = st.stuOff[u]; p < st.stuOff[u + 1]; p++) {
+          const v = st.stuData[p];
+          if (!ancDistMap.has(v)) continue;
+          if (!dFromRoot.has(v)) {
+            dFromRoot.set(v, du + 1);
+            q.push(v);
+          }
+        }
+      }
+      const targetDist = dFromRoot.get(targetIdx);
+      if (targetDist === undefined) return;
+
+      // Backward walk from targetIdx keeping every shortest-path edge (dFromRoot[u] + 1 === dFromRoot[v])
+      const visitedBack = new Set([targetIdx]);
+      const bq = [targetIdx];
+      let bh = 0;
+      while (bh < bq.length) {
+        const v = bq[bh++];
+        const dv = dFromRoot.get(v);
+        if (dv === undefined || dv <= 0) continue;
+        for (let p = st.advOff[v]; p < st.advOff[v + 1]; p++) {
+          const u = st.advData[p];
+          if (dFromRoot.get(u) === dv - 1) {
+            subNodeSet.add(u);
+            subNodeSet.add(v);
+            const ek = `${u}->${v}`;
+            if (!subEdgeMap.has(ek)) {
+              subEdgeMap.set(ek, {
+                source: u + 1,
+                target: v + 1,
+                source_type: edgeTypeToStr(st.advType[p]),
+              });
+            }
+            if (!visitedBack.has(u)) {
+              visitedBack.add(u);
+              bq.push(u);
+            }
+          }
+        }
+      }
+    };
+
+    for (const r of selectedRoots) {
+      collectShortestBranch(r, fIdx, distA);
+      collectShortestBranch(r, tIdx, distB);
+    }
+
+    // Topological longest-path layering from selected roots (Level 0 = Common Root)
+    const adjOut = new Map();
+    const inDeg = new Map();
+    for (const idx of subNodeSet) {
+      adjOut.set(idx, []);
+      inDeg.set(idx, 0);
+    }
+    for (const e of subEdgeMap.values()) {
+      const u = e.source - 1;
+      const v = e.target - 1;
+      if (u !== v && subNodeSet.has(u) && subNodeSet.has(v)) {
+        adjOut.get(u).push(v);
+        inDeg.set(v, (inDeg.get(v) || 0) + 1);
+      }
+    }
+
+    const levelMap = new Map();
+    const topoQ = [];
+    for (const idx of subNodeSet) {
+      if (inDeg.get(idx) === 0) {
+        levelMap.set(idx, 0);
+        topoQ.push(idx);
+      }
+    }
+    let th = 0;
+    while (th < topoQ.length) {
+      const u = topoQ[th++];
+      const lu = levelMap.get(u) || 0;
+      for (const v of adjOut.get(u) || []) {
+        const nextL = lu + 1;
+        if (!levelMap.has(v) || nextL > levelMap.get(v)) {
+          levelMap.set(v, nextL);
+        }
+        const rem = inDeg.get(v) - 1;
+        inDeg.set(v, rem);
+        if (rem === 0) topoQ.push(v);
+      }
+    }
+    for (const idx of subNodeSet) {
+      if (!levelMap.has(idx)) levelMap.set(idx, 1);
+    }
+
+    const nodes = [];
+    for (const idx of subNodeSet) {
+      const thRec = decodeThesis(st, idx);
+      const isFrom = idx === fIdx;
+      const isTo = idx === tIdx;
+      const isRoot = selectedRootSet.has(idx);
+      nodes.push({
+        id: idx + 1,
+        name: st.n[idx],
+        university: st.ui[idx] >= 0 ? st.u[st.ui[idx]] : "",
+        year: st.y[idx] || null,
+        thesis_title: thRec?.t || "",
+        verification_status: flagToStatus(st.f[idx]),
+        mgp_id: st.m[idx] || null,
+        honors: st._honorsMap.get(idx) || [],
+        level: levelMap.get(idx) || 0,
+        is_focus: isFrom || isTo,
+        role: isRoot && !isFrom && !isTo ? "common_root" : isRoot ? "common_root_focus" : isFrom || isTo ? "subject" : "lineage",
+        student_count: st.stuDeg[idx],
+        advisor_count: st.advDeg[idx],
+      });
+    }
+
+    const primaryRoot = lcas[0];
+    const m = distA.get(primaryRoot);
+    const n = distB.get(primaryRoot);
+    const kinship = describeKinship(m, n, fromSummary.name, toSummary.name);
+
+    const formatRootInfo = (idx) => ({
+      ...scholarSummary(st, idx),
+      dist_from: distA.get(idx),
+      dist_to: distB.get(idx),
+      total_span: distA.get(idx) + distB.get(idx),
+    });
+
+    return {
+      found_common_ancestor: true,
+      from: fromSummary,
+      to: toSummary,
+      relationship_label: kinship.label,
+      relationship_detail: kinship.detail,
+      dist_from_root: m,
+      dist_to_root: n,
+      common_roots: selectedRoots.map(formatRootInfo),
+      all_lcas: lcas.slice(0, 8).map(formatRootInfo),
+      total_common_ancestors: commonSet.size,
+      graph: {
+        focus_id: primaryRoot + 1,
+        nodes,
+        edges: Array.from(subEdgeMap.values()),
+      },
+      shortest_path: shortestPath,
     };
   },
 

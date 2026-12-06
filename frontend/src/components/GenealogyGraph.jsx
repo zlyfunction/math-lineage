@@ -452,7 +452,11 @@ function computePedigreeLayout(graph) {
   };
 }
 
-function generationLabel(level) {
+function generationLabel(level, mode = "scholar") {
+  if (mode === "relation") {
+    if (level === 0) return "Common Root";
+    return `Gen +${level}`;
+  }
   if (level === 0) return "Subject";
   if (level === -1) return "Advisor";
   if (level === -2) return "Grand-Advisor";
@@ -466,6 +470,7 @@ function generationLabel(level) {
  * - Crossing-minimized Sugiyama DAG layout with smooth multi-segment calligraphic branches
  * - Full ancestor/descendant lineage path highlighting on hover
  * - Native non-passive single-finger touch pan & two-finger pinch zoom for mobile
+ * - Supports both single-scholar pedigrees and two-scholar relative pedigrees (common root -> both subjects)
  */
 export default function GenealogyGraph({
   graph,
@@ -473,6 +478,13 @@ export default function GenealogyGraph({
   ancestorDepth,
   descendantDepth,
   onDepthChange,
+  mode = "scholar",
+  title = "Pedigree Scroll",
+  subtitle = "",
+  exportTitle = "",
+  exportSubtitle = "",
+  exportSlug = "",
+  extraControls = null,
 }) {
   const [transform, setTransform] = useState({ x: 0, y: 0, k: 1 });
   const [hoveredId, setHoveredId] = useState(null);
@@ -561,6 +573,10 @@ export default function GenealogyGraph({
   };
 
   const centerOnFocus = () => {
+    if (mode === "relation") {
+      fitAll();
+      return;
+    }
     const el = containerRef.current;
     if (!el || !layout.focusPos) return;
     const vw = el.clientWidth || 880;
@@ -593,7 +609,7 @@ export default function GenealogyGraph({
 
   useEffect(() => {
     centerOnFocus();
-  }, [layout]);
+  }, [layout, mode]);
 
   // Native non-passive touch & wheel listeners for buttery-smooth mobile drag & pinch zoom
   useEffect(() => {
@@ -859,7 +875,7 @@ export default function GenealogyGraph({
     titleEl.setAttribute("font-weight", "600");
     titleEl.setAttribute("letter-spacing", "0.14em");
     titleEl.setAttribute("fill", "#22160C");
-    titleEl.textContent = `ACADEMIC PEDIGREE OF ${focusName.toUpperCase()}`;
+    titleEl.textContent = (exportTitle || `ACADEMIC PEDIGREE OF ${focusName}`).toUpperCase();
     backdrop.appendChild(titleEl);
 
     const subEl = document.createElementNS(SVG_NS, "text");
@@ -870,7 +886,9 @@ export default function GenealogyGraph({
     subEl.setAttribute("font-style", "italic");
     subEl.setAttribute("font-size", "13.5");
     subEl.setAttribute("fill", "#5C432B");
-    subEl.textContent = `${maxAncDepth} generations upward · ${layout.nodes.length} scholars · The Mathematics Genealogy`;
+    subEl.textContent =
+      exportSubtitle ||
+      `${maxAncDepth} generations upward · ${layout.nodes.length} scholars · The Mathematics Genealogy`;
     backdrop.appendChild(subEl);
 
     const rule = document.createElementNS(SVG_NS, "line");
@@ -889,11 +907,13 @@ export default function GenealogyGraph({
       clone.appendChild(backdrop);
     }
 
-    const slug = focusName
+    const slug = (exportSlug || focusName)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
-    const filenameBase = `pedigree-${slug || graph?.focus_id || "tree"}-${maxAncDepth}gen`;
+    const filenameBase = exportSlug
+      ? `pedigree-${slug}`
+      : `pedigree-${slug || graph?.focus_id || "tree"}-${maxAncDepth}gen`;
     const svgString = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
 
     return { svgString, width: exportW, height: exportH, filenameBase };
@@ -983,6 +1003,17 @@ export default function GenealogyGraph({
   };
 
   const getNodeTheme = (n) => {
+    if (n.role === "common_root") {
+      return {
+        fill: "url(#cartouche-root)",
+        stroke: "#5E3B0A",
+        innerStroke: "rgba(255, 240, 194, 0.55)",
+        accent: "#F3D382",
+        divider: "rgba(255, 240, 194, 0.35)",
+        text: "#FFF7E2",
+        sub: "#F3DFB0",
+      };
+    }
     if (n.is_focus) {
       return {
         fill: "url(#cartouche-focus)",
@@ -1033,42 +1064,53 @@ export default function GenealogyGraph({
     <section className="tree-frame" aria-label="Academic Family Tree">
       <div className="tree-toolbar">
         <span className="tree-toolbar-title">
-          Pedigree Scroll
-          {maxAncDepth > 0 && (
+          {title}
+          {subtitle ? (
             <span style={{ fontFamily: "var(--font-body)", fontStyle: "italic", textTransform: "none", letterSpacing: "0.02em", fontWeight: 400, marginLeft: 10, color: "var(--ink-muted)" }}>
-              ({maxAncDepth} {maxAncDepth === 1 ? "generation" : "generations"} upward · {layout.nodes.length} scholars)
+              ({subtitle})
             </span>
+          ) : (
+            maxAncDepth > 0 && (
+              <span style={{ fontFamily: "var(--font-body)", fontStyle: "italic", textTransform: "none", letterSpacing: "0.02em", fontWeight: 400, marginLeft: 10, color: "var(--ink-muted)" }}>
+                ({maxAncDepth} {maxAncDepth === 1 ? "generation" : "generations"} upward · {layout.nodes.length} scholars)
+              </span>
+            )
           )}
         </span>
         <div className="tree-controls">
-          <label style={{ fontSize: "0.82rem", color: "var(--ink-body)" }}>
-            Ancestors{" "}
-            <select
-              className="parchment-select"
-              style={{ padding: "3px 6px", fontSize: "0.82rem" }}
-              value={ancestorDepth}
-              onChange={(e) => onDepthChange(Number(e.target.value), descendantDepth)}
-            >
-              <option value={4}>4</option>
-              <option value={8}>8</option>
-              <option value={12}>12</option>
-              <option value={20}>20</option>
-              <option value={99}>All (to root)</option>
-            </select>
-          </label>
-          <label style={{ fontSize: "0.82rem", color: "var(--ink-body)" }}>
-            Descendants{" "}
-            <select
-              className="parchment-select"
-              style={{ padding: "3px 6px", fontSize: "0.82rem" }}
-              value={descendantDepth}
-              onChange={(e) => onDepthChange(ancestorDepth, Number(e.target.value))}
-            >
-              {[1, 2, 3, 4].map((d) => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
-          </label>
+          {extraControls}
+          {mode !== "relation" && onDepthChange && (
+            <>
+              <label style={{ fontSize: "0.82rem", color: "var(--ink-body)" }}>
+                Ancestors{" "}
+                <select
+                  className="parchment-select"
+                  style={{ padding: "3px 6px", fontSize: "0.82rem" }}
+                  value={ancestorDepth}
+                  onChange={(e) => onDepthChange(Number(e.target.value), descendantDepth)}
+                >
+                  <option value={4}>4</option>
+                  <option value={8}>8</option>
+                  <option value={12}>12</option>
+                  <option value={20}>20</option>
+                  <option value={99}>All (to root)</option>
+                </select>
+              </label>
+              <label style={{ fontSize: "0.82rem", color: "var(--ink-body)" }}>
+                Descendants{" "}
+                <select
+                  className="parchment-select"
+                  style={{ padding: "3px 6px", fontSize: "0.82rem" }}
+                  value={descendantDepth}
+                  onChange={(e) => onDepthChange(ancestorDepth, Number(e.target.value))}
+                >
+                  {[1, 2, 3, 4].map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
           <button
             className="btn btn-xs"
             onClick={() => setTransform((p) => ({ ...p, k: Math.min(2.2, p.k * 1.18) }))}
@@ -1083,9 +1125,11 @@ export default function GenealogyGraph({
           >
             −
           </button>
-          <button className="btn btn-xs" onClick={centerOnFocus}>
-            Center
-          </button>
+          {mode !== "relation" && (
+            <button className="btn btn-xs" onClick={centerOnFocus}>
+              Center
+            </button>
+          )}
           <button className="btn btn-xs" onClick={fitAll}>
             Fit All
           </button>
@@ -1136,6 +1180,10 @@ export default function GenealogyGraph({
               <filter id="plaque-shadow-focus" x="-14%" y="-16%" width="128%" height="142%">
                 <feDropShadow dx="0" dy="5" stdDeviation="4.5" floodColor="#241007" floodOpacity="0.36" />
               </filter>
+              <linearGradient id="cartouche-root" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#8E5F1B" />
+                <stop offset="100%" stopColor="#65400D" />
+              </linearGradient>
               <linearGradient id="cartouche-focus" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#722323" />
                 <stop offset="100%" stopColor="#4E1515" />
@@ -1178,7 +1226,7 @@ export default function GenealogyGraph({
                     fillOpacity={row.level === 0 ? 0.72 : 0.48}
                     style={{ textTransform: "uppercase" }}
                   >
-                    {generationLabel(row.level)}
+                    {generationLabel(row.level, mode)}
                   </text>
                 </g>
               ))}
@@ -1237,6 +1285,8 @@ export default function GenealogyGraph({
                 const isInPath = highlightedSet ? highlightedSet.nodes.has(n.id) : true;
                 const dimmed = Boolean(highlightedSet && !isInPath);
                 const isVerified = n.verification_status === "verified_dissertation";
+                const isRoot = n.role === "common_root";
+                const isDarkPlaque = n.is_focus || isRoot;
                 const honors = n.honors || [];
                 const hasHonors = honors.length > 0;
                 const honorText = hasHonors
@@ -1265,20 +1315,20 @@ export default function GenealogyGraph({
                       height={n.h}
                       rx={3.5}
                       fill={st.fill}
-                      stroke={isHov ? "#641E1E" : hasHonors && !n.is_focus ? "#8F6018" : st.stroke}
-                      strokeWidth={n.is_focus || isHov ? 1.9 : hasHonors ? 1.45 : 1.15}
-                      filter={n.is_focus ? "url(#plaque-shadow-focus)" : "url(#plaque-shadow)"}
+                      stroke={isHov ? "#641E1E" : hasHonors && !isDarkPlaque ? "#8F6018" : st.stroke}
+                      strokeWidth={isDarkPlaque || isHov ? 1.9 : hasHonors ? 1.45 : 1.15}
+                      filter={isDarkPlaque ? "url(#plaque-shadow-focus)" : "url(#plaque-shadow)"}
                     />
-                    {/* Top archival accent band for focus, laureate & thesis-verified plaques */}
-                    {(n.is_focus || isVerified || hasHonors) && (
+                    {/* Top archival accent band for focus, common root, laureate & thesis-verified plaques */}
+                    {(isDarkPlaque || isVerified || hasHonors) && (
                       <line
                         x1={8}
                         y1={4}
                         x2={n.w - 8}
                         y2={4}
-                        stroke={hasHonors && !n.is_focus ? "#A3701E" : st.accent}
-                        strokeWidth={n.is_focus ? 1.4 : 1.6}
-                        strokeOpacity={n.is_focus ? 0.72 : 0.7}
+                        stroke={hasHonors && !isDarkPlaque ? "#A3701E" : st.accent}
+                        strokeWidth={isDarkPlaque ? 1.4 : 1.6}
+                        strokeOpacity={isDarkPlaque ? 0.72 : 0.7}
                       />
                     )}
                     {/* Hairline engraved double border */}
@@ -1289,27 +1339,27 @@ export default function GenealogyGraph({
                       height={n.h - 8}
                       rx={2}
                       fill="none"
-                      stroke={hasHonors && !n.is_focus ? "rgba(143, 96, 24, 0.42)" : st.innerStroke}
+                      stroke={hasHonors && !isDarkPlaque ? "rgba(143, 96, 24, 0.42)" : st.innerStroke}
                       strokeWidth={0.8}
                     />
                     {/* Subtle brass/sepia corner dots */}
-                    <circle cx={8} cy={8} r={1.15} fill={hasHonors && !n.is_focus ? "#9C6919" : st.accent} opacity={0.7} />
-                    <circle cx={n.w - 8} cy={8} r={1.15} fill={hasHonors && !n.is_focus ? "#9C6919" : st.accent} opacity={0.7} />
-                    <circle cx={8} cy={n.h - 8} r={1.15} fill={hasHonors && !n.is_focus ? "#9C6919" : st.accent} opacity={0.7} />
-                    <circle cx={n.w - 8} cy={n.h - 8} r={1.15} fill={hasHonors && !n.is_focus ? "#9C6919" : st.accent} opacity={0.7} />
+                    <circle cx={8} cy={8} r={1.15} fill={hasHonors && !isDarkPlaque ? "#9C6919" : st.accent} opacity={0.7} />
+                    <circle cx={n.w - 8} cy={8} r={1.15} fill={hasHonors && !isDarkPlaque ? "#9C6919" : st.accent} opacity={0.7} />
+                    <circle cx={8} cy={n.h - 8} r={1.15} fill={hasHonors && !isDarkPlaque ? "#9C6919" : st.accent} opacity={0.7} />
+                    <circle cx={n.w - 8} cy={n.h - 8} r={1.15} fill={hasHonors && !isDarkPlaque ? "#9C6919" : st.accent} opacity={0.7} />
 
-                    {/* Focus crown diamond flourish */}
-                    {n.is_focus && (
+                    {/* Focus / Common Root crown diamond flourish */}
+                    {isDarkPlaque && (
                       <polygon
                         points={`${n.w / 2},-4.5 ${n.w / 2 + 4.5},0 ${n.w / 2},4.5 ${n.w / 2 - 4.5},0`}
-                        fill="#D8B373"
-                        stroke="#4E1515"
+                        fill={isRoot ? "#F7E5B4" : "#D8B373"}
+                        stroke={isRoot ? "#5E3B0A" : "#4E1515"}
                         strokeWidth={0.9}
                       />
                     )}
 
                     {/* Verified official thesis seal glyph */}
-                    {isVerified && !n.is_focus && (
+                    {isVerified && !isDarkPlaque && (
                       <text
                         x={n.w - 13}
                         y={17}
@@ -1383,7 +1433,7 @@ export default function GenealogyGraph({
                           height={16.5}
                           rx={2}
                           fill="url(#laureate-ribbon)"
-                          stroke={n.is_focus ? "#D8B373" : "#8F6018"}
+                          stroke={isDarkPlaque ? "#F3D382" : "#8F6018"}
                           strokeWidth={0.8}
                         />
                         <text
@@ -1410,9 +1460,15 @@ export default function GenealogyGraph({
 
       <div className="tree-legend-bar">
         <div className="legend-items">
+          {mode === "relation" && (
+            <span>
+              <span className="legend-swatch" style={{ background: "#7C5214" }} />
+              Common Root (LCA)
+            </span>
+          )}
           <span>
             <span className="legend-swatch" style={{ background: "#641E1E" }} />
-            Selected Scholar
+            {mode === "relation" ? "Compared Scholars" : "Selected Scholar"}
           </span>
           <span>
             <span className="legend-swatch" style={{ background: "#21523F" }} />

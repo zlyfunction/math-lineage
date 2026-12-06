@@ -893,6 +893,55 @@ select {
   color: var(--seal-verdigris);
 }
 
+/* Two-Scholar Relationship & Common Root Plate */
+.relation-kicker {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--seal-gold);
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.relation-roots-box {
+  margin: 14px auto 0;
+  padding: 12px 18px;
+  max-width: 780px;
+  background: rgba(196, 152, 74, 0.14);
+  border: 1px solid rgba(139, 92, 24, 0.42);
+  border-radius: var(--radius);
+}
+
+.relation-roots-heading {
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #6b410d;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.relation-roots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.relation-root-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.relation-root-meta {
+  font-size: 0.88rem;
+  font-style: italic;
+  color: var(--ink-muted);
+}
+
 /* Alerts */
 .notice {
   padding: 11px 14px;

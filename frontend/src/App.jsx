@@ -8,12 +8,18 @@ import VerifySubmit from "./components/VerifySubmit";
 
 function parseHash() {
   const h = window.location.hash.replace(/^#\/?/, "");
-  if (h.startsWith("scholar/")) {
-    const id = Number(h.split("/")[1]);
+  const [pathPart, queryPart] = h.split("?");
+  if (pathPart.startsWith("scholar/")) {
+    const id = Number(pathPart.split("/")[1]);
     if (!Number.isNaN(id) && id > 0) return { page: "scholar", id };
   }
-  if (h === "path") return { page: "path" };
-  if (h === "verify" || h === "submit" || h === "review") return { page: "verify" };
+  if (pathPart === "path") {
+    const qs = new URLSearchParams(queryPart || "");
+    const fromId = Number(qs.get("from")) || null;
+    const toId = Number(qs.get("to")) || null;
+    return { page: "path", fromId, toId };
+  }
+  if (pathPart === "verify" || pathPart === "submit" || pathPart === "review") return { page: "verify" };
   return { page: "home" };
 }
 
@@ -81,6 +87,8 @@ export default function App() {
           {route.page === "path" && (
             <PathFinder
               initialFrom={pathInitialFrom}
+              initialFromId={route.fromId}
+              initialToId={route.toId}
               onSelectScholar={(id) => navigate("scholar", id)}
             />
           )}

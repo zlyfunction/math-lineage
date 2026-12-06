@@ -3,7 +3,7 @@ import React from "react";
 export default function Header({ route, onNavigate, pendingCount }) {
   const navItems = [
     { key: "home", label: "Index" },
-    { key: "path", label: "Lineage Path" },
+    { key: "path", label: "Compare Lineages" },
     { key: "verify", label: pendingCount > 0 ? `Submit (${pendingCount})` : "Submit" },
   ];
 

@@ -5,7 +5,7 @@ import GenealogyGraph from "./GenealogyGraph";
 export default function ScholarDetail({ scholarId, onSelectScholar, onBack, onOpenPathWith }) {
   const [detail, setDetail] = useState(null);
   const [graph, setGraph] = useState(null);
-  const [ancestorDepth, setAncestorDepth] = useState(6);
+  const [ancestorDepth, setAncestorDepth] = useState(99);
   const [descendantDepth, setDescendantDepth] = useState(2);
   const [showMeta, setShowMeta] = useState(false);
   const [loading, setLoading] = useState(true);

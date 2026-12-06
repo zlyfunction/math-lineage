@@ -609,55 +609,62 @@ export const localEngine = {
     };
   },
 
-  async getLineage(id, ancestorDepth = 6, descendantDepth = 2) {
+  async getLineage(id, ancestorDepth = 99, descendantDepth = 2) {
     const st = await ensureLocalStore();
     const focusIdx = Number(id) - 1;
     if (focusIdx < 0 || focusIdx >= st.N) throw new Error("Scholar not found");
 
-    const maxNodes = 140;
+    const unlimitedAncestors = ancestorDepth >= 50;
+    const maxAncNodes = unlimitedAncestors ? 450 : 220;
+    const maxDescNodes = 90;
     const levels = new Map([[focusIdx, 0]]);
     const edgeKeys = new Set();
     const edges = [];
 
-    // Upward BFS (ancestors)
+    // Upward BFS (ancestors all the way to earliest root!)
     const qUp = [[focusIdx, 0]];
     let hUp = 0;
-    while (hUp < qUp.length && levels.size < maxNodes) {
+    let ancCount = 0;
+    while (hUp < qUp.length) {
       const [cur, lvl] = qUp[hUp++];
-      if (Math.abs(lvl) >= ancestorDepth) continue;
+      if (!unlimitedAncestors && Math.abs(lvl) >= ancestorDepth) continue;
       for (let p = st.advOff[cur]; p < st.advOff[cur + 1]; p++) {
         const ai = st.advData[p];
+        if (!levels.has(ai)) {
+          if (ancCount >= maxAncNodes) continue;
+          levels.set(ai, lvl - 1);
+          ancCount++;
+          qUp.push([ai, lvl - 1]);
+        }
         const key = `${ai}->${cur}`;
         if (!edgeKeys.has(key)) {
           edgeKeys.add(key);
           edges.push({ source: ai + 1, target: cur + 1, source_type: edgeTypeToStr(st.advType[p]) });
         }
-        if (!levels.has(ai) && levels.size < maxNodes) {
-          levels.set(ai, lvl - 1);
-          qUp.push([ai, lvl - 1]);
-        }
       }
     }
 
-    // Downward BFS (descendants)
+    // Downward BFS (descendants) with its own budget so it never starves ancestors
     const qDown = [[focusIdx, 0]];
     let hDown = 0;
-    while (hDown < qDown.length && levels.size < maxNodes) {
+    let descCount = 0;
+    while (hDown < qDown.length && descCount < maxDescNodes) {
       const [cur, lvl] = qDown[hDown++];
       if (lvl >= descendantDepth) continue;
       const sStart = st.stuOff[cur];
       const sEnd = Math.min(st.stuOff[cur + 1], sStart + 30);
       for (let p = sStart; p < sEnd; p++) {
         const si = st.stuData[p];
-        if (levels.size >= maxNodes && !levels.has(si)) continue;
+        if (!levels.has(si)) {
+          if (descCount >= maxDescNodes) continue;
+          levels.set(si, lvl + 1);
+          descCount++;
+          qDown.push([si, lvl + 1]);
+        }
         const key = `${cur}->${si}`;
         if (!edgeKeys.has(key)) {
           edgeKeys.add(key);
           edges.push({ source: cur + 1, target: si + 1, source_type: edgeTypeToStr(st.stuType[p]) });
-        }
-        if (!levels.has(si)) {
-          levels.set(si, lvl + 1);
-          qDown.push([si, lvl + 1]);
         }
       }
     }

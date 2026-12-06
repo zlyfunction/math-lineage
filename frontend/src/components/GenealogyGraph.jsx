@@ -546,7 +546,7 @@ export default function GenealogyGraph({
     const vh = el.clientHeight || 540;
     const bw = Math.max(240, layout.bounds.maxX - layout.bounds.minX + 140);
     const bh = Math.max(160, layout.bounds.maxY - layout.bounds.minY + 90);
-    const k = Math.max(0.24, Math.min(1.02, Math.min((vw - 36) / bw, (vh - 36) / bh)));
+    const k = Math.max(0.11, Math.min(1.02, Math.min((vw - 36) / bw, (vh - 36) / bh)));
     const midX = (layout.bounds.minX + layout.bounds.maxX) / 2;
     const midY = (layout.bounds.minY + layout.bounds.maxY) / 2;
     setTransform({
@@ -648,7 +648,7 @@ export default function GenealogyGraph({
         e.preventDefault();
         const [t1, t2] = [e.touches[0], e.touches[1]];
         const dist = getDist(t1, t2);
-        const nextK = Math.max(0.22, Math.min(2.2, g.pinchK * (dist / g.pinchDist)));
+        const nextK = Math.max(0.11, Math.min(2.2, g.pinchK * (dist / g.pinchDist)));
         const scaleRatio = nextK / g.pinchK;
         setTransform({
           k: nextK,
@@ -675,7 +675,7 @@ export default function GenealogyGraph({
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
       setTransform((prev) => {
-        const nextK = Math.max(0.22, Math.min(2.2, prev.k * factor));
+        const nextK = Math.max(0.11, Math.min(2.2, prev.k * factor));
         return {
           k: nextK,
           x: mx - ((mx - prev.x) * nextK) / prev.k,
@@ -778,10 +778,25 @@ export default function GenealogyGraph({
   const guideLeft = Math.max(16, layout.bounds.minX - 96);
   const guideRight = layout.bounds.maxX + 54;
 
+  const maxAncDepth = useMemo(() => {
+    let m = 0;
+    for (const r of layout.rows) {
+      if (r.level < 0 && Math.abs(r.level) > m) m = Math.abs(r.level);
+    }
+    return m;
+  }, [layout.rows]);
+
   return (
     <section className="tree-frame" aria-label="Academic Family Tree">
       <div className="tree-toolbar">
-        <span className="tree-toolbar-title">Pedigree Scroll</span>
+        <span className="tree-toolbar-title">
+          Pedigree Scroll
+          {maxAncDepth > 0 && (
+            <span style={{ fontFamily: "var(--font-body)", fontStyle: "italic", textTransform: "none", letterSpacing: "0.02em", fontWeight: 400, marginLeft: 10, color: "var(--ink-muted)" }}>
+              ({maxAncDepth} {maxAncDepth === 1 ? "generation" : "generations"} upward · {layout.nodes.length} scholars)
+            </span>
+          )}
+        </span>
         <div className="tree-controls">
           <label style={{ fontSize: "0.82rem", color: "var(--ink-body)" }}>
             Ancestors{" "}
@@ -791,9 +806,11 @@ export default function GenealogyGraph({
               value={ancestorDepth}
               onChange={(e) => onDepthChange(Number(e.target.value), descendantDepth)}
             >
-              {[2, 4, 6, 8, 12].map((d) => (
-                <option key={d} value={d}>{d}</option>
-              ))}
+              <option value={4}>4</option>
+              <option value={8}>8</option>
+              <option value={12}>12</option>
+              <option value={20}>20</option>
+              <option value={99}>All (to root)</option>
             </select>
           </label>
           <label style={{ fontSize: "0.82rem", color: "var(--ink-body)" }}>
@@ -818,7 +835,7 @@ export default function GenealogyGraph({
           </button>
           <button
             className="btn btn-xs"
-            onClick={() => setTransform((p) => ({ ...p, k: Math.max(0.22, p.k * 0.85) }))}
+            onClick={() => setTransform((p) => ({ ...p, k: Math.max(0.14, p.k * 0.85) }))}
             aria-label="Zoom out"
           >
             −

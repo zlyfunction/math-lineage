@@ -913,30 +913,67 @@ SELECT ?p ?univName WHERE {
     q_years = """PREFIX wdt: <http://www.wikidata.org/prop/direct/>
 PREFIX p: <http://www.wikidata.org/prop/>
 PREFIX pq: <http://www.wikidata.org/prop/qualifier/>
-SELECT ?p ?yr WHERE {
+SELECT ?p ?yr ?kind WHERE {
   { ?p wdt:P549 ?m } UNION { ?p wdt:P184 ?a }
-  { ?p p:P512 ?st . ?st pq:P585 ?yr . }
+  {
+    ?p p:P512 ?st . ?st pq:P585 ?yr .
+    BIND("deg" AS ?kind)
+  }
   UNION
-  { ?p p:P69 ?st2 . ?st2 pq:P582 ?yr . }
+  {
+    ?p p:P69 ?st2 . ?st2 pq:P582 ?yr .
+    BIND("edu" AS ?kind)
+  }
 }"""
+    qid_cand_years: Dict[str, List[Tuple[int, int]]] = {}
     try:
-        max_yr: Dict[str, int] = {}
         for row in _qlever_tsv("p512_p69_years", q_years):
             if len(row) < 2:
                 continue
             qid = _unquote_sparql(row[0])
             raw_yr = _unquote_sparql(row[1])
+            kind = _unquote_sparql(row[2]) if len(row) > 2 else "edu"
             if len(raw_yr) >= 4 and raw_yr[:4].isdigit():
                 y = int(raw_yr[:4])
-                if 1500 <= y <= 2026 and y > max_yr.get(qid, 0):
-                    max_yr[qid] = y
+                if 1400 <= y <= 2026:
+                    qid_cand_years.setdefault(qid, []).append((1 if kind == "deg" else 0, y))
+
+        # First pass: assign preliminary Ph.D. year (prefer earliest P512 degree year, else latest P69 end year)
         yr_added = 0
-        for qid, y in max_yr.items():
+        for qid, pairs in qid_cand_years.items():
             rec = qid_data.get(qid)
-            if rec and not rec["year"]:
-                rec["year"] = y
+            if not rec or rec["year"]:
+                continue
+            deg_yrs = sorted({y for is_deg, y in pairs if is_deg})
+            edu_yrs = sorted({y for is_deg, y in pairs if not is_deg})
+            chosen_y = deg_yrs[0] if deg_yrs else (edu_yrs[-1] if edu_yrs else 0)
+            if chosen_y:
+                rec["year"] = chosen_y
                 yr_added += 1
-        print(f"      Added {yr_added:,} graduation years from P512/P69", flush=True)
+
+        # Second pass: refine any honorary-doctorate / post-student year using student graduation years
+        qid_students: Dict[str, List[str]] = {}
+        for aq, sq in raw_edges:
+            if aq in qid_data and sq in qid_data:
+                qid_students.setdefault(aq, []).append(sq)
+        refined_yr = 0
+        for qid, stus in qid_students.items():
+            rec = qid_data.get(qid)
+            if not rec or not rec["year"]:
+                continue
+            stu_yrs = [qid_data[sq]["year"] for sq in stus if qid_data[sq]["year"] > 0]
+            if not stu_yrs:
+                continue
+            min_stu_yr = min(stu_yrs)
+            if rec["year"] > min_stu_yr + 3:
+                pairs = qid_cand_years.get(qid, [])
+                valid = sorted({y for _, y in pairs if y <= min_stu_yr + 3})
+                if valid:
+                    rec["year"] = valid[-1]
+                else:
+                    rec["year"] = 0
+                refined_yr += 1
+        print(f"      Added {yr_added:,} graduation years from P512/P69 (refined {refined_yr:,} honorary-degree outliers)", flush=True)
     except Exception as exc:
         print(f"      WARN P512/P69 years skipped: {exc}", flush=True)
 
@@ -1043,6 +1080,59 @@ SELECT ?p ?tLabel WHERE {
         if ai is not None and si is not None and ai != si:
             edge_set[(ai, si)] = 0
 
+    eff_year: List[int] = [sc["year"] for sc in scholars]
+    min_stu_yr: List[int] = [0] * len(scholars)
+    min_adv_yr: List[int] = [0] * len(scholars)
+    max_adv_yr: List[int] = [0] * len(scholars)
+    adv_name_keys: List[Set[str]] = [set() for _ in range(len(scholars))]
+    stu_count_hint: List[int] = [0] * len(scholars)
+
+    def _sync_aux_arrays() -> None:
+        while len(eff_year) < len(scholars):
+            idx = len(eff_year)
+            eff_year.append(scholars[idx]["year"])
+            min_stu_yr.append(0)
+            min_adv_yr.append(0)
+            max_adv_yr.append(0)
+            adv_name_keys.append(set())
+            stu_count_hint.append(0)
+
+    def _univ_overlap(u1: str, u2: str) -> bool:
+        if not u1 or not u2:
+            return False
+        a = normalize_key(u1)
+        b = normalize_key(u2)
+        if not a or not b:
+            return False
+        if a in b or b in a:
+            return True
+        stop = {"university", "universite", "universitat", "universita", "of", "de", "la", "du", "des", "institute", "technology", "college", "school", "state", "national", "center", "centre", "the", "et", "and", "fur", "di", "del", "della"}
+        ta = {t for t in a.split() if len(t) > 2 and t not in stop}
+        tb = {t for t in b.split() if len(t) > 2 and t not in stop}
+        return bool(ta and tb and (ta & tb))
+
+    def _record_edge(ai: int, si: int, etype: int) -> None:
+        if ai == si:
+            return
+        _sync_aux_arrays()
+        prev = edge_set.get((ai, si))
+        if prev is None or etype > prev:
+            edge_set[(ai, si)] = etype
+        if prev is None:
+            stu_count_hint[ai] += 1
+        ank = normalize_key(scholars[ai]["name"])
+        if ank:
+            adv_name_keys[si].add(ank)
+        ay = scholars[ai]["year"]
+        sy = scholars[si]["year"]
+        if sy > 0 and (min_stu_yr[ai] == 0 or sy < min_stu_yr[ai]):
+            min_stu_yr[ai] = sy
+        if ay > 0:
+            if min_adv_yr[si] == 0 or ay < min_adv_yr[si]:
+                min_adv_yr[si] = ay
+            if ay > max_adv_yr[si]:
+                max_adv_yr[si] = ay
+
     def match_or_create(
         name: str,
         *,
@@ -1050,7 +1140,11 @@ SELECT ?p ?tLabel WHERE {
         univ: str = "",
         year: int = 0,
         flag: int = 0,
+        role: str = "generic",
+        student_year: int = 0,
+        expected_advisors: Optional[List[str]] = None,
     ) -> int:
+        _sync_aux_arrays()
         if mgp and mgp in mgp_to_idx:
             idx = mgp_to_idx[mgp]
             sc = scholars[idx]
@@ -1058,27 +1152,137 @@ SELECT ?p ?tLabel WHERE {
                 sc["univ"] = univ
             if year and not sc["year"]:
                 sc["year"] = year
+                eff_year[idx] = year
             if flag == 1:
                 sc["flag"] = 1
             return idx
 
         nk = normalize_key(name)
-        cands = norm_to_indices.get(nk, [])
+        cands = list(norm_to_indices.get(nk, []))
         if not cands and nk:
             toks = nk.split()
             if len(toks) == 2:
-                cands = first_last_mid1_to_indices.get((toks[0], toks[1]), [])
+                cands = list(first_last_mid1_to_indices.get((toks[0], toks[1]), []))
             elif len(toks) == 3 and len(toks[1]) == 1:
-                cands = norm_to_indices.get(f"{toks[0]} {toks[2]}", [])
+                cands = list(norm_to_indices.get(f"{toks[0]} {toks[2]}", []))
             elif len(toks) == 3:
                 # Match Hispanic double surnames ("jose blanchet mancilla" -> "jose blanchet") or middle names ("terence chi shen tao" -> "terence tao")
-                cands = norm_to_indices.get(f"{toks[0]} {toks[1]}", []) or norm_to_indices.get(f"{toks[0]} {toks[2]}", [])
+                cands = list(norm_to_indices.get(f"{toks[0]} {toks[1]}", []) or norm_to_indices.get(f"{toks[0]} {toks[2]}", []))
+
+        if cands and role == "author":
+            exp_adv_keys = {normalize_key(a) for a in (expected_advisors or []) if normalize_key(a)}
+            best_ci = -1
+            best_score = -10**9
+            for ci in cands:
+                sc = scholars[ci]
+                cy = sc["year"]
+                cey = eff_year[ci]
+                shared_adv = bool(exp_adv_keys and (adv_name_keys[ci] & exp_adv_keys))
+                univ_ok = _univ_overlap(univ, sc["univ"])
+
+                # Strict chronological guards: NEVER merge a modern thesis into a historical namesake!
+                if year > 0:
+                    if cy > 0 and abs(cy - year) > 6:
+                        continue
+                    if cy == 0 and cey > 0 and abs(cey - year) > 40:
+                        continue
+                    if min_stu_yr[ci] > 0 and year > min_stu_yr[ci] + 5:
+                        continue
+                    if max_adv_yr[ci] > 0 and (year - max_adv_yr[ci] > 75 or year < min_adv_yr[ci] - 5):
+                        continue
+
+                # Never overwrite another verified dissertation by a different namesake
+                if sc["flag"] == 1:
+                    same_yr = (year == 0 or cy == 0 or abs(cy - year) <= 2)
+                    if not (same_yr and (shared_adv or univ_ok)):
+                        continue
+
+                # For completely undated historical MGP records, require either a shared advisor
+                # or compatible university when both records have universities so modern namesakes do not hijack them.
+                if sc["flag"] == 2 and cy == 0 and cey == 0 and not shared_adv:
+                    if sc["univ"] and univ and not univ_ok:
+                        continue
+
+                score = 0
+                if shared_adv:
+                    score += 2000
+                if year > 0 and cy > 0 and abs(cy - year) <= 2:
+                    score += 600
+                elif year > 0 and cy > 0:
+                    score += 250
+                if univ_ok:
+                    score += 350
+                if year > 0 and cey > 0 and abs(cey - year) <= 12:
+                    score += 150
+                if sc["mgp"]:
+                    score += 40
+                if score > best_score:
+                    best_score = score
+                    best_ci = ci
+
+            if best_ci >= 0:
+                if flag == 1:
+                    scholars[best_ci]["flag"] = 1
+                    if univ and (not scholars[best_ci]["univ"] or scholars[best_ci]["year"] == 0 or _univ_overlap(univ, scholars[best_ci]["univ"]) or scholars[best_ci]["flag"] == 1):
+                        scholars[best_ci]["univ"] = univ
+                    if year:
+                        scholars[best_ci]["year"] = year
+                        eff_year[best_ci] = year
+                return best_ci
+
+            new_idx = add_scholar(name, mgp=mgp, univ=univ, year=year, flag=flag)
+            _sync_aux_arrays()
+            if year > 0:
+                eff_year[new_idx] = year
+            return new_idx
+
+        if cands and role == "advisor":
+            best_ci = -1
+            best_score = -10**9
+            for ci in cands:
+                sc = scholars[ci]
+                cy = sc["year"]
+                cey = eff_year[ci]
+
+                # Strict chronological guards: an advisor must be from a plausible era relative to student_year!
+                if student_year > 0:
+                    if cy > 0 and not (student_year - 75 <= cy <= student_year + 5):
+                        continue
+                    if cy == 0 and cey > 0 and not (student_year - 90 <= cey <= student_year + 15):
+                        continue
+                    if min_adv_yr[ci] > 0 and student_year - min_adv_yr[ci] > 140:
+                        continue
+
+                score = stu_count_hint[ci] * 3
+                ref_y = cy or cey
+                if student_year > 0 and ref_y > 0:
+                    gap = student_year - ref_y
+                    if 2 <= gap <= 50:
+                        score += 1000 - abs(gap - 22) * 4
+                    else:
+                        score += 200
+                if univ and _univ_overlap(univ, sc["univ"]):
+                    score += 400
+                if sc["mgp"]:
+                    score += 150
+                if score > best_score:
+                    best_score = score
+                    best_ci = ci
+
+            if best_ci >= 0:
+                return best_ci
+
+            new_idx = add_scholar(name, mgp=mgp, univ="", year=0, flag=flag)
+            _sync_aux_arrays()
+            if student_year > 0:
+                eff_year[new_idx] = max(1400, student_year - 25)
+            return new_idx
+
         if cands:
             chosen = cands[0]
             if univ and len(cands) > 1:
-                ulow = univ.lower()
                 for ci in cands:
-                    if scholars[ci]["univ"] and ulow in scholars[ci]["univ"].lower():
+                    if _univ_overlap(univ, scholars[ci]["univ"]):
                         chosen = ci
                         break
             if flag == 1:
@@ -1087,9 +1291,12 @@ SELECT ?p ?tLabel WHERE {
                     scholars[chosen]["univ"] = univ
                 if year:
                     scholars[chosen]["year"] = year
+                    eff_year[chosen] = year
             return chosen
 
-        return add_scholar(name, mgp=mgp, univ=univ, year=year, flag=flag)
+        new_idx = add_scholar(name, mgp=mgp, univ=univ, year=year, flag=flag)
+        _sync_aux_arrays()
+        return new_idx
 
     mgp_fixes = [
         ("17864", "Joseph-Louis Lagrange", "University of Turin", 0, "", [("38586", "Leonhard Euler")]),
@@ -1120,14 +1327,64 @@ SELECT ?p ?tLabel WHERE {
             scholars[si]["univ"] = univ
         if yr:
             scholars[si]["year"] = yr
+            eff_year[si] = yr
         if th:
             theses_map[str(si)] = _pack_thesis_tuple(
                 th, "MGP", mid, f"https://www.genealogy.math.ndsu.nodak.edu/id.php?id={mid}", "", "", False
             )
         for amid, anm in advs:
             ai = match_or_create(anm, mgp=amid, flag=2)
-            if ai != si:
-                edge_set[(ai, si)] = 2
+            _record_edge(ai, si, 2)
+
+    # Populate neighbor metadata & propagate inferred chronological eras across historical graph
+    # so undated 16th-20th century scholars (e.g. Philipp Muller -> Erhard Weigel 1650 -> Leibniz 1667)
+    # are never overwritten by modern 2020s thesis authors who share the same name!
+    _sync_aux_arrays()
+    hist_N = len(scholars)
+    hist_advs: List[List[int]] = [[] for _ in range(hist_N)]
+    hist_stus: List[List[int]] = [[] for _ in range(hist_N)]
+    for (ai, si) in edge_set.keys():
+        if ai < hist_N and si < hist_N:
+            hist_advs[si].append(ai)
+            hist_stus[ai].append(si)
+            stu_count_hint[ai] += 1
+            ank = normalize_key(scholars[ai]["name"])
+            if ank:
+                adv_name_keys[si].add(ank)
+            ay = scholars[ai]["year"]
+            sy = scholars[si]["year"]
+            if sy > 0 and (min_stu_yr[ai] == 0 or sy < min_stu_yr[ai]):
+                min_stu_yr[ai] = sy
+            if ay > 0:
+                if min_adv_yr[si] == 0 or ay < min_adv_yr[si]:
+                    min_adv_yr[si] = ay
+                if ay > max_adv_yr[si]:
+                    max_adv_yr[si] = ay
+
+    # Iterative chronological propagation (25 yrs per generation) for undated historical scholars
+    for _pass in range(36):
+        changed = 0
+        updates: List[Tuple[int, int]] = []
+        for i in range(hist_N):
+            if eff_year[i] > 0:
+                continue
+            ests: List[int] = []
+            for s in hist_stus[i]:
+                if eff_year[s] > 0:
+                    ests.append(eff_year[s] - 25)
+            for a in hist_advs[i]:
+                if eff_year[a] > 0:
+                    ests.append(eff_year[a] + 25)
+            if ests:
+                ests.sort()
+                updates.append((i, max(1250, min(2026, ests[len(ests) // 2]))))
+        if not updates:
+            break
+        for i, val in updates:
+            eff_year[i] = val
+            changed += 1
+    inferred_era_cnt = sum(1 for i in range(hist_N) if scholars[i]["year"] == 0 and eff_year[i] > 0)
+    print(f"      Propagated chronological eras for {inferred_era_cnt:,} undated historical scholars", flush=True)
 
     known_advisor_keys: Set[str] = set(norm_to_indices.keys())
 
@@ -1286,17 +1543,23 @@ SELECT ?p ?tLabel WHERE {
             continue
         seen_diss_keys.add((repo, rid))
 
+        stu_univ = rec.get("university") or ""
+        stu_yr = rec.get("year") or 0
+
         si = match_or_create(
             rec["scholar_name"],
-            univ=rec.get("university") or "",
-            year=rec.get("year") or 0,
+            univ=stu_univ,
+            year=stu_yr,
             flag=1,
+            role="author",
+            expected_advisors=advisors,
         )
         scholars[si]["flag"] = 1
-        if rec.get("university"):
-            scholars[si]["univ"] = rec["university"]
-        if rec.get("year"):
-            scholars[si]["year"] = rec["year"]
+        if stu_univ:
+            scholars[si]["univ"] = stu_univ
+        if stu_yr:
+            scholars[si]["year"] = stu_yr
+            eff_year[si] = stu_yr
 
         existing_th = theses_map.get(str(si))
         already_has_verified_pdf = bool(existing_th and (existing_th[6] & 1) and existing_th[4])
@@ -1316,16 +1579,35 @@ SELECT ?p ?tLabel WHERE {
                 repo_counts[repo] = repo_counts.get(repo, 0) + 1
 
         for adv_name in advisors:
-            existed_before = normalize_key(adv_name) in norm_to_indices
-            ai = match_or_create(adv_name, univ="", year=0, flag=0)
-            if existed_before:
+            ai = match_or_create(
+                adv_name,
+                univ=stu_univ,
+                year=0,
+                flag=0,
+                role="advisor",
+                student_year=stu_yr,
+            )
+            if ai < hist_N:
                 linked_to_existing_advisor += 1
             if ai != si:
-                edge_set[(ai, si)] = 1
+                _record_edge(ai, si, 1)
+
+    # Chronological sanity audit
+    future_adv_edges = 0
+    ancient_adv_edges = 0
+    for (ai, si) in edge_set.keys():
+        ay = scholars[ai]["year"]
+        sy = scholars[si]["year"]
+        if ay > 0 and sy > 0:
+            if ay > sy + 5:
+                future_adv_edges += 1
+            elif sy - ay > 85:
+                ancient_adv_edges += 1
 
     print(
         f"      Merged {verified_count:,} unique verified dissertations "
-        f"({linked_to_existing_advisor:,} advisor links connected into existing graph!)",
+        f"({linked_to_existing_advisor:,} advisor links connected into historical graph; "
+        f"chronology check: future_adv={future_adv_edges}, ancient_adv={ancient_adv_edges})",
         flush=True,
     )
 

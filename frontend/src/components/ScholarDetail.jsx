@@ -81,6 +81,16 @@ export default function ScholarDetail({ scholarId, onSelectScholar, onBack, onOp
           {scholar.year ? ` · ${scholar.year}` : ""}
         </div>
 
+        {scholar.honors?.length > 0 && (
+          <div className="plate-honors" aria-label="Major Honors">
+            {scholar.honors.map((h, i) => (
+              <span key={`${h.title}-${i}`} className="honor-badge">
+                ⚜ {h.label}
+              </span>
+            ))}
+          </div>
+        )}
+
         {scholar.msc_code && (
           <div className="plate-msc">
             MSC {scholar.msc_code}{scholar.msc_label ? ` — ${scholar.msc_label}` : ""}
@@ -161,14 +171,22 @@ export default function ScholarDetail({ scholarId, onSelectScholar, onBack, onOp
           ) : (
             advisors.map((adv) => (
               <div key={adv.id} className="advisor-row">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-                  <button
-                    className="text-link-btn"
-                    style={{ fontFamily: "var(--font-heading)", fontSize: "1.2rem", fontWeight: 600 }}
-                    onClick={() => onSelectScholar(adv.id)}
-                  >
-                    {adv.name}
-                  </button>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <button
+                      className="text-link-btn"
+                      style={{ fontFamily: "var(--font-heading)", fontSize: "1.2rem", fontWeight: 600 }}
+                      onClick={() => onSelectScholar(adv.id)}
+                    >
+                      {adv.name}
+                    </button>
+                    {adv.honors?.length > 0 &&
+                      adv.honors.map((h, i) => (
+                        <span key={`${h.title}-${i}`} className="honor-badge honor-badge-sm" title={h.label}>
+                          ⚜ {h.compact}
+                        </span>
+                      ))}
+                  </span>
                   <span style={{ fontSize: "0.78rem", fontStyle: "italic", color: adv.source_type === "dissertation_verified" ? "var(--seal-verdigris)" : "var(--ink-muted)" }}>
                     {adv.source_type === "dissertation_verified" ? "✦ Thesis" : "MGP"}
                   </span>
@@ -202,25 +220,33 @@ export default function ScholarDetail({ scholarId, onSelectScholar, onBack, onOp
                   {students.map((st) => (
                     <tr key={st.id}>
                       <td>
-                        <button
-                          className="text-link-btn"
-                          style={{ fontFamily: "var(--font-heading)", fontSize: "1.08rem", fontWeight: 600 }}
-                          onClick={() => onSelectScholar(st.id)}
-                        >
-                          {st.name}
-                        </button>
-                        {st.dissertation_url && (
-                          <a
-                            href={st.dissertation_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="verified-mark"
-                            style={{ marginLeft: 7, fontSize: "0.76rem" }}
-                            title="View official dissertation"
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          <button
+                            className="text-link-btn"
+                            style={{ fontFamily: "var(--font-heading)", fontSize: "1.08rem", fontWeight: 600 }}
+                            onClick={() => onSelectScholar(st.id)}
                           >
-                            ✦
-                          </a>
-                        )}
+                            {st.name}
+                          </button>
+                          {st.dissertation_url && (
+                            <a
+                              href={st.dissertation_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="verified-mark"
+                              style={{ fontSize: "0.76rem" }}
+                              title="View official dissertation"
+                            >
+                              ✦
+                            </a>
+                          )}
+                          {st.honors?.length > 0 &&
+                            st.honors.map((h, i) => (
+                              <span key={`${h.title}-${i}`} className="honor-badge honor-badge-sm" title={h.label}>
+                                ⚜ {h.compact}
+                              </span>
+                            ))}
+                        </span>
                       </td>
                       <td style={{ fontSize: "0.88rem", color: "var(--ink-muted)" }}>{st.university || "—"}</td>
                       <td style={{ fontSize: "0.88rem" }}>{st.year || "—"}</td>

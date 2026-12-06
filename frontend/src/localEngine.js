@@ -5,9 +5,55 @@
  * and Int32Array CSR adjacency graphs.
  */
 
+import { HONORS_BY_MGP, HONORS_BY_NAME } from "./data/honors.js";
+
 const LS_SUBMISSIONS_KEY = "mathlineage_local_submissions_v2";
 const LS_ADDED_KEY = "mathlineage_local_added_v2";
 export const GITHUB_REPO_URL = "https://github.com/zlyfunction/math-lineage";
+
+const FEATURED_TARGETS = [
+  // Author
+  { name: "leyi zhu", group: "author" },
+  // Great historical mathematicians
+  { mgp: "18231", name: "carl friedrich gauss", group: "greats" },
+  { mgp: "38586", name: "leonhard euler", group: "greats" },
+  { mgp: "7298", name: "david hilbert", group: "greats" },
+  { mgp: "6967", name: "emmy noether", group: "greats" },
+  { mgp: "34227", name: "henri poincare", group: "greats" },
+  // 2026 Fields Medalists (ICM Philadelphia)
+  { mgp: "263482", name: "hong wang", group: "fields" },
+  { mgp: "212291", name: "yu deng", group: "fields" },
+  { mgp: "196713", name: "john pardon", group: "fields" },
+  { mgp: "184290", name: "jacob tsimerman", group: "fields" },
+  // 2022 Fields Medalists & iconic modern laureates
+  { mgp: "201884", name: "maryna viazovska", group: "fields" },
+  { mgp: "185855", name: "june huh", group: "fields" },
+  { mgp: "178890", name: "james maynard", group: "fields" },
+  { mgp: "168435", name: "hugo duminil copin", group: "fields" },
+  { mgp: "43967", name: "terence tao", group: "fields" },
+  { mgp: "70976", name: "pat hanrahan", group: "laureates" },
+];
+
+const HONOR_PRESTIGE = {
+  Fields: 0,
+  Abel: 1,
+  Turing: 2,
+  Abacus: 3,
+  Wolf: 4,
+  "Nobel Physics": 5,
+  "Nobel Econ": 6,
+};
+
+function formatHonorTuples(list) {
+  if (!list || list.length === 0) return [];
+  return list.map(([title, shortLabel, year]) => ({
+    title,
+    short: shortLabel,
+    year: year || null,
+    label: year ? `${title} (${year})` : title,
+    compact: year ? `${shortLabel} ${year}` : shortLabel,
+  }));
+}
 
 let _storePromise = null;
 let _store = null;
@@ -182,6 +228,86 @@ function buildCSRStore(core, edges, theses) {
     if (title) _thesesLower.set(Number(k), stripAccents(title).toLowerCase());
   }
 
+  // Two-pass major prize indexing (Fields, Abel, Turing, Abacus, Wolf, Nobel):
+  // Pass 1: exact MGP ID match (100% disambiguated).
+  // Pass 2: unique best-match name fallback ONLY for laureates not already claimed by Pass 1.
+  const _honorsMap = new Map();
+  const _honorsLower = new Map();
+  const mgpToIdx = new Map();
+  const claimedNames = new Set();
+  const nameCandidates = new Map();
+
+  for (let i = 0; i < N; i++) {
+    const mid = m[i];
+    if (mid) {
+      mgpToIdx.set(mid, i);
+      const tuples = HONORS_BY_MGP[mid];
+      if (tuples) {
+        const formatted = formatHonorTuples(tuples);
+        _honorsMap.set(i, formatted);
+        _honorsLower.set(i, formatted.map((h) => `${h.title} ${h.short} ${h.year || ""}`).join(" ").toLowerCase());
+        claimedNames.add(normalizeKey(n[i]));
+        continue;
+      }
+    }
+    const nk = normalizeKey(n[i]);
+    if (nk && HONORS_BY_NAME[nk]) {
+      const prev = nameCandidates.get(nk);
+      const score = stuDeg[i] * 10 + advDeg[i] * 3 + (f[i] === 1 ? 5 : 0) + (y[i] > 0 ? 1 : 0);
+      if (!prev || score > prev.score) {
+        nameCandidates.set(nk, { idx: i, score });
+      }
+    }
+  }
+
+  for (const [nk, best] of nameCandidates.entries()) {
+    if (claimedNames.has(nk) || _honorsMap.has(best.idx)) continue;
+    const formatted = formatHonorTuples(HONORS_BY_NAME[nk]);
+    _honorsMap.set(best.idx, formatted);
+    _honorsLower.set(best.idx, formatted.map((h) => `${h.title} ${h.short} ${h.year || ""}`).join(" ").toLowerCase());
+  }
+
+  // Sorted laureate index: Fields -> Abel -> Turing -> Abacus -> Wolf -> Nobel, newest year first
+  const _laureateIndices = Array.from(_honorsMap.keys());
+  _laureateIndices.sort((a, b) => {
+    const ha = _honorsMap.get(a);
+    const hb = _honorsMap.get(b);
+    const pa = Math.min(...ha.map((h) => HONOR_PRESTIGE[h.short] ?? 9));
+    const pb = Math.min(...hb.map((h) => HONOR_PRESTIGE[h.short] ?? 9));
+    if (pa !== pb) return pa - pb;
+    const ya = Math.max(...ha.map((h) => h.year || 0));
+    const yb = Math.max(...hb.map((h) => h.year || 0));
+    if (ya !== yb) return yb - ya;
+    return stuDeg[b] - stuDeg[a] || n[a].localeCompare(n[b]);
+  });
+
+  // Curated homepage featured scholars (author + great mathematicians + recent 2026/2022 Fields Medalists)
+  const featuredMeta = [];
+  const featuredSeen = new Set();
+  for (const target of FEATURED_TARGETS) {
+    let foundIdx = -1;
+    if (target.mgp && mgpToIdx.has(target.mgp)) {
+      foundIdx = mgpToIdx.get(target.mgp);
+    }
+    if (foundIdx < 0 && target.name) {
+      let bestScore = -1;
+      for (let i = 0; i < N; i++) {
+        if (lowerN[i] === target.name || normalizeKey(n[i]) === target.name) {
+          const sc = stuDeg[i] * 10 + (f[i] === 1 ? 50 : 0) + (m[i] ? 20 : 0);
+          if (sc > bestScore) {
+            bestScore = sc;
+            foundIdx = i;
+          }
+        }
+      }
+    }
+    if (foundIdx >= 0 && !featuredSeen.has(foundIdx)) {
+      featuredSeen.add(foundIdx);
+      featuredMeta.push({ idx: foundIdx, group: target.group });
+    }
+  }
+  const feat = featuredMeta.length > 0 ? featuredMeta.map((x) => x.idx) : core.feat || [];
+
   return {
     N,
     E,
@@ -193,15 +319,20 @@ function buildCSRStore(core, edges, theses) {
     ui,
     y,
     f,
-    feat: core.feat || [],
+    feat,
+    featuredMeta,
     stats: {
       ...(core.stats || {}),
       total_scholars: N,
       total_edges: E,
+      total_laureates: _laureateIndices.length,
     },
     repoList,
     theses: thesesMap,
     _thesesLower,
+    _honorsMap,
+    _honorsLower,
+    _laureateIndices,
     stuDeg,
     advDeg,
     stuOff,
@@ -297,6 +428,7 @@ function scholarSummary(st, idx) {
     direct_students: st.stuDeg[idx],
     advisor_count: st.advDeg[idx],
     advisors,
+    honors: st._honorsMap.get(idx) || [],
     source_repo: th?.verified ? th.r : null,
     dissertation_url: th?.verified ? th.url : null,
     pdf_url: th?.verified ? th.pdf : null,
@@ -361,7 +493,9 @@ export const localEngine = {
   async getStats() {
     const st = await ensureLocalStore();
     const subs = readLS(LS_SUBMISSIONS_KEY, []);
-    const featured = st.feat.map((idx) => scholarSummary(st, idx));
+    const featured = (st.featuredMeta?.length > 0
+      ? st.featuredMeta.map(({ idx, group }) => ({ ...scholarSummary(st, idx), featured_group: group }))
+      : st.feat.map((idx) => ({ ...scholarSummary(st, idx), featured_group: "greats" })));
     return {
       ...st.stats,
       pending_submissions: subs.filter((s) => s.status === "pending").length,
@@ -377,15 +511,25 @@ export const localEngine = {
     const page = Math.max(1, Number(params.page || 1));
     const pageSize = Math.max(1, Number(params.page_size || 20));
 
+    const laureatesOnly = status === "laureates";
     const statusFlag = status === "verified_dissertation" ? 1 : status === "historical_wikidata" ? 2 : -1;
     const qNorm = stripAccents(q).toLowerCase();
     const tokens = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
     const isNumericMGP = /^\d+$/.test(q);
 
-    // Fast path when no query and no repo filter: supports full pagination across all 265,000+ scholars
+    // Fast path when no query and no repo filter: supports full pagination across all 586,000+ scholars
     if (!q && repo === "all") {
       const start = (page - 1) * pageSize;
       const end = start + pageSize;
+
+      if (laureatesOnly) {
+        return {
+          total: st._laureateIndices.length,
+          page,
+          page_size: pageSize,
+          items: st._laureateIndices.slice(start, end).map((idx) => scholarSummary(st, idx)),
+        };
+      }
 
       if (statusFlag === 1) {
         const verified = [];
@@ -412,7 +556,7 @@ export const localEngine = {
         return { total: seen, page, page_size: pageSize, items };
       }
 
-      // Default 'all' browse: featured landmarks first, then all scholars in out-degree descending order
+      // Default 'all' browse: curated featured landmarks first, then all scholars in out-degree descending order
       const featSet = new Set(st.feat);
       const items = [];
       let cursor = 0;
@@ -433,11 +577,13 @@ export const localEngine = {
       return { total: st.N, page, page_size: pageSize, items };
     }
 
-    // Scored scan across all 264,000+ scholars (~10ms zero-allocation hot loop!)
+    // Scored scan across all scholars (~12ms hot loop)
     const scored = [];
     const t0 = tokens[0] || "";
     const thesesLower = st._thesesLower;
+    const honorsLower = st._honorsLower;
     for (let i = 0; i < st.N; i++) {
+      if (laureatesOnly && !st._honorsMap.has(i)) continue;
       if (statusFlag !== -1 && st.f[i] !== statusFlag) continue;
 
       if (repo !== "all") {
@@ -456,6 +602,7 @@ export const localEngine = {
       }
 
       const ln = st.lowerN[i];
+      const hStr = honorsLower.get(i) || "";
       let score = 0;
       if (ln === qNorm) {
         score = 100000 + st.stuDeg[i] * 100;
@@ -467,31 +614,44 @@ export const localEngine = {
         score = 45000 + st.stuDeg[i] * 20;
       } else if (ln.includes(qNorm)) {
         score = 20000 + st.stuDeg[i] * 20;
+      } else if (hStr && hStr.includes(qNorm)) {
+        // Direct match on major award name (e.g. "fields medal", "turing award", "abel prize", "fields 2026")
+        const honors = st._honorsMap.get(i);
+        const latestYr = honors ? Math.max(...honors.map((h) => h.year || 0)) : 0;
+        score = 30000 + latestYr * 10 + st.stuDeg[i] * 5;
       } else {
-        // Fast reject: first token MUST appear in name, university, or thesis title
+        // Fast reject: first token MUST appear in name, university, thesis title, or major honor
         const uIdx = st.ui[i];
         const uStr = uIdx >= 0 ? st.lowerU[uIdx] : "";
         const tStr = thesesLower.get(i) || "";
-        if (!ln.includes(t0) && !uStr.includes(t0) && (!tStr || !tStr.includes(t0))) {
+        if (!ln.includes(t0) && !uStr.includes(t0) && (!tStr || !tStr.includes(t0)) && (!hStr || !hStr.includes(t0))) {
           continue;
         }
         let allInName = true;
+        let matchedHonor = false;
         let ok = true;
         for (let t = 0; t < tokens.length; t++) {
           const tok = tokens[t];
           const inName = ln.includes(tok);
           if (!inName) {
             allInName = false;
-            if (!uStr.includes(tok) && (!tStr || !tStr.includes(tok))) {
+            const inHonor = Boolean(hStr && hStr.includes(tok));
+            if (inHonor) matchedHonor = true;
+            if (!inHonor && !uStr.includes(tok) && (!tStr || !tStr.includes(tok))) {
               ok = false;
               break;
             }
           }
         }
         if (!ok) continue;
-        score = allInName ? 12000 + st.stuDeg[i] * 20 : (st.f[i] === 1 ? 2000 : 500) + st.stuDeg[i] * 10;
+        score = allInName
+          ? 12000 + st.stuDeg[i] * 20
+          : matchedHonor
+          ? 24000 + st.stuDeg[i] * 10
+          : (st.f[i] === 1 ? 2000 : 500) + st.stuDeg[i] * 10;
       }
       if (st.f[i] === 1) score += 200;
+      if (hStr) score += 2500;
       scored.push([i, score]);
     }
 
@@ -534,6 +694,7 @@ export const localEngine = {
       mgp_id: st.m[idx] || null,
       orcid: null,
       verification_status: flagToStatus(st.f[idx]),
+      honors: st._honorsMap.get(idx) || [],
     };
 
     const dissertations =
@@ -569,6 +730,7 @@ export const localEngine = {
         mgp_id: st.m[ai] || null,
         verification_status: flagToStatus(st.f[ai]),
         source_type: edgeTypeToStr(st.advType[p]),
+        honors: st._honorsMap.get(ai) || [],
       });
     }
 
@@ -593,6 +755,7 @@ export const localEngine = {
         total_descendants: totDesc,
         dissertation_url: sth?.verified ? sth.url : null,
         source_repo: sth?.verified ? sth.r : null,
+        honors: st._honorsMap.get(si) || [],
       });
     }
     students.sort((a, b) => (b.year || 0) - (a.year || 0) || a.name.localeCompare(b.name));
@@ -680,6 +843,7 @@ export const localEngine = {
         thesis_title: th?.t || "",
         verification_status: flagToStatus(st.f[idx]),
         mgp_id: st.m[idx] || null,
+        honors: st._honorsMap.get(idx) || [],
         level,
         is_focus: idx === focusIdx,
         student_count: st.stuDeg[idx],

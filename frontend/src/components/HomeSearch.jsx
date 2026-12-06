@@ -106,7 +106,7 @@ export default function HomeSearch({ stats, onSelectScholar }) {
             id="scholar-search-input"
             type="search"
             className="parchment-input"
-            placeholder="Search by mathematician, university, or dissertation title…"
+            placeholder="Search by mathematician, university, dissertation, or prize (e.g. Fields, Turing)…"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -126,6 +126,7 @@ export default function HomeSearch({ stats, onSelectScholar }) {
             }}
           >
             <option value="all">All Scholars</option>
+            <option value="laureates">Major Prize Laureates (Fields / Abel / Turing / Wolf / Nobel)</option>
             <option value="verified_dissertation">Thesis-Verified Only</option>
             <option value="historical_wikidata">Historical Archive (MGP / Wikidata)</option>
           </select>
@@ -169,19 +170,54 @@ export default function HomeSearch({ stats, onSelectScholar }) {
         </div>
       </section>
 
-      {stats?.featured_scholars?.length > 0 && !query && (
-        <div className="notable-line">
-          <span style={{ fontStyle: "italic", marginRight: 6 }}>Explore lineages:</span>
-          {stats.featured_scholars.map((s, idx) => (
-            <React.Fragment key={s.id}>
-              <button className="notable-name" onClick={() => onSelectScholar(s.id)}>
-                {s.name}
-              </button>
-              {idx < stats.featured_scholars.length - 1 && <span>·</span>}
-            </React.Fragment>
-          ))}
-        </div>
-      )}
+      {stats?.featured_scholars?.length > 0 && !query && (() => {
+        const greatsRow = stats.featured_scholars.filter(
+          (s) => s.featured_group === "author" || s.featured_group === "greats"
+        );
+        const laureatesRow = stats.featured_scholars.filter(
+          (s) => s.featured_group === "fields" || s.featured_group === "laureates"
+        );
+        const renderChip = (s) => {
+          const topHonor = s.honors?.[0];
+          const cue = topHonor
+            ? topHonor.short === "Fields"
+              ? `⚜ ${topHonor.year || "Fields"}`
+              : `⚜ ${topHonor.compact}`
+            : null;
+          return (
+            <button key={s.id} className="notable-name" onClick={() => onSelectScholar(s.id)}>
+              {s.name}
+              {cue && <span className="notable-cue">{cue}</span>}
+            </button>
+          );
+        };
+        return (
+          <div className="notable-groups">
+            {greatsRow.length > 0 && (
+              <div className="notable-row">
+                <span className="notable-label">Featured &amp; Great Mathematicians:</span>
+                {greatsRow.map((s, idx) => (
+                  <React.Fragment key={s.id}>
+                    {renderChip(s)}
+                    {idx < greatsRow.length - 1 && <span className="notable-sep">·</span>}
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
+            {laureatesRow.length > 0 && (
+              <div className="notable-row">
+                <span className="notable-label">Recent Fields Medalists &amp; Laureates:</span>
+                {laureatesRow.map((s, idx) => (
+                  <React.Fragment key={s.id}>
+                    {renderChip(s)}
+                    {idx < laureatesRow.length - 1 && <span className="notable-sep">·</span>}
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {error && <div className="notice notice-err">{error}</div>}
 
@@ -265,7 +301,15 @@ export default function HomeSearch({ stats, onSelectScholar }) {
                 onClick={() => onSelectScholar(item.id)}
               >
                 <div className="ledger-entry-top">
-                  <h2 className="entry-name">{item.name}</h2>
+                  <div className="entry-title-row">
+                    <h2 className="entry-name">{item.name}</h2>
+                    {item.honors?.length > 0 &&
+                      item.honors.map((h, i) => (
+                        <span key={`${h.title}-${i}`} className="honor-badge" title={h.label}>
+                          ⚜ {h.label}
+                        </span>
+                      ))}
+                  </div>
                   <span className="entry-sub">
                     {item.degree || "Ph.D."}
                     {item.university ? ` · ${item.university}` : ""}

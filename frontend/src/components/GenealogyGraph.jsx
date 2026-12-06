@@ -21,16 +21,18 @@ function computePedigreeLayout(graph) {
 
   const NODE_W = 216;
   const NODE_H = 74;
+  const LAUREATE_H = 92;
   const DUMMY_W = 26;
   const GAP_X = 34;
   const DUMMY_GAP = 20;
-  const ROW_STEP = 148;
+  const ROW_STEP = 156;
   const PAD_X = 128; // room for subtle generation labels on left margin
   const PAD_Y = 72;
 
   const nodeMap = new Map();
   for (const n of graph.nodes) {
-    nodeMap.set(n.id, { ...n, isDummy: false, w: NODE_W, h: NODE_H });
+    const hasHonors = Array.isArray(n.honors) && n.honors.length > 0;
+    nodeMap.set(n.id, { ...n, isDummy: false, w: NODE_W, h: hasHonors ? LAUREATE_H : NODE_H });
   }
 
   // Keep only strictly downward edges (advisor level < student level) and deduplicate
@@ -475,6 +477,7 @@ export default function GenealogyGraph({
   const [transform, setTransform] = useState({ x: 0, y: 0, k: 1 });
   const [hoveredId, setHoveredId] = useState(null);
   const [expanded, setExpanded] = useState(false);
+  const [exportingPng, setExportingPng] = useState(false);
   const containerRef = useRef(null);
   const svgRef = useRef(null);
   const transformRef = useRef(transform);
@@ -728,14 +731,14 @@ export default function GenealogyGraph({
     g.mode = null;
   };
 
-  const handleExportSvg = () => {
-    if (!svgRef.current || !layout.nodes.length) return;
+  const buildExportPoster = () => {
+    if (!svgRef.current || !layout.nodes.length) return null;
 
     const SVG_NS = "http://www.w3.org/2000/svg";
     const clone = svgRef.current.cloneNode(true);
 
     // Compute full uncropped bounding box of the ENTIRE pedigree (all generations + left labels + header room)
-    const headerH = 108;
+    const headerH = 122;
     const marginX = 64;
     const marginBottom = 64;
     const contentLeft = Math.min(guideLeft, layout.bounds.minX) - marginX;
@@ -890,14 +893,93 @@ export default function GenealogyGraph({
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
-    const raw = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
-    const blob = new Blob([raw], { type: "image/svg+xml;charset=utf-8" });
+    const filenameBase = `pedigree-${slug || graph?.focus_id || "tree"}-${maxAncDepth}gen`;
+    const svgString = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
+
+    return { svgString, width: exportW, height: exportH, filenameBase };
+  };
+
+  const handleExportSvg = () => {
+    const poster = buildExportPoster();
+    if (!poster) return;
+    const blob = new Blob([poster.svgString], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `pedigree-${slug || graph?.focus_id || "tree"}-${maxAncDepth}gen.svg`;
+    a.download = `${poster.filenameBase}.svg`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleExportPng = () => {
+    if (exportingPng) return;
+    const poster = buildExportPoster();
+    if (!poster) return;
+
+    setExportingPng(true);
+    const { svgString, width, height, filenameBase } = poster;
+
+    // Target crisp 2x print DPI, automatically clamped to safe browser canvas limits
+    const maxDim = 8192;
+    const maxArea = 36000000;
+    let scale = 2;
+    if (width * scale > maxDim) scale = Math.min(scale, maxDim / width);
+    if (height * scale > maxDim) scale = Math.min(scale, maxDim / height);
+    if (width * height * scale * scale > maxArea) {
+      scale = Math.min(scale, Math.sqrt(maxArea / (width * height)));
+    }
+    scale = Math.max(0.5, scale);
+
+    const canvasW = Math.max(1, Math.round(width * scale));
+    const canvasH = Math.max(1, Math.round(height * scale));
+
+    const svgBlob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
+    const svgUrl = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.decoding = "async";
+
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvasW;
+        canvas.height = canvasH;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Canvas 2D unavailable");
+
+        // Solid warm kraft fallback before drawing SVG
+        ctx.fillStyle = "#D7B889";
+        ctx.fillRect(0, 0, canvasW, canvasH);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, 0, 0, canvasW, canvasH);
+
+        canvas.toBlob(
+          (pngBlob) => {
+            URL.revokeObjectURL(svgUrl);
+            if (pngBlob) {
+              const pngUrl = URL.createObjectURL(pngBlob);
+              const a = document.createElement("a");
+              a.href = pngUrl;
+              a.download = `${filenameBase}.png`;
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(pngUrl), 1500);
+            }
+            setExportingPng(false);
+          },
+          "image/png"
+        );
+      } catch {
+        URL.revokeObjectURL(svgUrl);
+        setExportingPng(false);
+      }
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(svgUrl);
+      setExportingPng(false);
+    };
+
+    img.src = svgUrl;
   };
 
   const getNodeTheme = (n) => {
@@ -1014,8 +1096,20 @@ export default function GenealogyGraph({
           >
             {expanded ? "Compact" : "Tall"}
           </button>
-          <button className="btn btn-xs btn-seal" onClick={handleExportSvg} title="Download full uncropped vector SVG of the entire pedigree">
-            Save Full SVG
+          <button
+            className="btn btn-xs btn-seal"
+            onClick={handleExportSvg}
+            title="Download full uncropped vector SVG of the entire pedigree"
+          >
+            Save SVG
+          </button>
+          <button
+            className="btn btn-xs btn-verdigris"
+            onClick={handleExportPng}
+            disabled={exportingPng}
+            title="Download full high-resolution PNG image of the entire pedigree"
+          >
+            {exportingPng ? "Exporting…" : "Save PNG"}
           </button>
         </div>
       </div>
@@ -1053,6 +1147,10 @@ export default function GenealogyGraph({
               <linearGradient id="cartouche-kraft" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#F0E1C2" />
                 <stop offset="100%" stopColor="#DEC59B" />
+              </linearGradient>
+              <linearGradient id="laureate-ribbon" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#F7E5B4" />
+                <stop offset="100%" stopColor="#DFBC70" />
               </linearGradient>
             </defs>
 
@@ -1139,6 +1237,17 @@ export default function GenealogyGraph({
                 const isInPath = highlightedSet ? highlightedSet.nodes.has(n.id) : true;
                 const dimmed = Boolean(highlightedSet && !isInPath);
                 const isVerified = n.verification_status === "verified_dissertation";
+                const honors = n.honors || [];
+                const hasHonors = honors.length > 0;
+                const honorText = hasHonors
+                  ? truncate(
+                      honors
+                        .slice(0, 2)
+                        .map((h) => h.compact)
+                        .join(" · "),
+                      27
+                    )
+                  : "";
 
                 return (
                   <g
@@ -1156,20 +1265,20 @@ export default function GenealogyGraph({
                       height={n.h}
                       rx={3.5}
                       fill={st.fill}
-                      stroke={isHov ? "#641E1E" : st.stroke}
-                      strokeWidth={n.is_focus || isHov ? 1.9 : 1.15}
+                      stroke={isHov ? "#641E1E" : hasHonors && !n.is_focus ? "#8F6018" : st.stroke}
+                      strokeWidth={n.is_focus || isHov ? 1.9 : hasHonors ? 1.45 : 1.15}
                       filter={n.is_focus ? "url(#plaque-shadow-focus)" : "url(#plaque-shadow)"}
                     />
-                    {/* Top archival accent band for thesis-verified & focus plaques */}
-                    {(n.is_focus || isVerified) && (
+                    {/* Top archival accent band for focus, laureate & thesis-verified plaques */}
+                    {(n.is_focus || isVerified || hasHonors) && (
                       <line
                         x1={8}
                         y1={4}
                         x2={n.w - 8}
                         y2={4}
-                        stroke={st.accent}
+                        stroke={hasHonors && !n.is_focus ? "#A3701E" : st.accent}
                         strokeWidth={n.is_focus ? 1.4 : 1.6}
-                        strokeOpacity={n.is_focus ? 0.72 : 0.65}
+                        strokeOpacity={n.is_focus ? 0.72 : 0.7}
                       />
                     )}
                     {/* Hairline engraved double border */}
@@ -1180,14 +1289,14 @@ export default function GenealogyGraph({
                       height={n.h - 8}
                       rx={2}
                       fill="none"
-                      stroke={st.innerStroke}
+                      stroke={hasHonors && !n.is_focus ? "rgba(143, 96, 24, 0.42)" : st.innerStroke}
                       strokeWidth={0.8}
                     />
                     {/* Subtle brass/sepia corner dots */}
-                    <circle cx={8} cy={8} r={1.15} fill={st.accent} opacity={0.65} />
-                    <circle cx={n.w - 8} cy={8} r={1.15} fill={st.accent} opacity={0.65} />
-                    <circle cx={8} cy={n.h - 8} r={1.15} fill={st.accent} opacity={0.65} />
-                    <circle cx={n.w - 8} cy={n.h - 8} r={1.15} fill={st.accent} opacity={0.65} />
+                    <circle cx={8} cy={8} r={1.15} fill={hasHonors && !n.is_focus ? "#9C6919" : st.accent} opacity={0.7} />
+                    <circle cx={n.w - 8} cy={8} r={1.15} fill={hasHonors && !n.is_focus ? "#9C6919" : st.accent} opacity={0.7} />
+                    <circle cx={8} cy={n.h - 8} r={1.15} fill={hasHonors && !n.is_focus ? "#9C6919" : st.accent} opacity={0.7} />
+                    <circle cx={n.w - 8} cy={n.h - 8} r={1.15} fill={hasHonors && !n.is_focus ? "#9C6919" : st.accent} opacity={0.7} />
 
                     {/* Focus crown diamond flourish */}
                     {n.is_focus && (
@@ -1215,7 +1324,7 @@ export default function GenealogyGraph({
                     {/* Scholar Name */}
                     <text
                       x={n.w / 2}
-                      y={27}
+                      y={26}
                       textAnchor="middle"
                       fontSize="14.5"
                       fontWeight="700"
@@ -1228,9 +1337,9 @@ export default function GenealogyGraph({
                     {/* Delicate separator hairline */}
                     <line
                       x1={28}
-                      y1={35}
+                      y1={34}
                       x2={n.w - 28}
-                      y2={35}
+                      y2={34}
                       stroke={st.divider}
                       strokeWidth={0.75}
                     />
@@ -1238,7 +1347,7 @@ export default function GenealogyGraph({
                     {/* University */}
                     <text
                       x={n.w / 2}
-                      y={49}
+                      y={48}
                       textAnchor="middle"
                       fontSize="11"
                       fontStyle="italic"
@@ -1251,7 +1360,7 @@ export default function GenealogyGraph({
                     {/* Year & student count */}
                     <text
                       x={n.w / 2}
-                      y={63}
+                      y={61.5}
                       textAnchor="middle"
                       fontSize="10"
                       fontFamily="EB Garamond, Georgia, serif"
@@ -1263,6 +1372,34 @@ export default function GenealogyGraph({
                         ? ` · ${n.student_count.toLocaleString()} ${n.student_count === 1 ? "student" : "students"}`
                         : ""}
                     </text>
+
+                    {/* Engraved antique-gold major prize laurel ribbon (Fields / Abel / Turing / Wolf / Nobel) */}
+                    {hasHonors && (
+                      <g>
+                        <rect
+                          x={14}
+                          y={68}
+                          width={n.w - 28}
+                          height={16.5}
+                          rx={2}
+                          fill="url(#laureate-ribbon)"
+                          stroke={n.is_focus ? "#D8B373" : "#8F6018"}
+                          strokeWidth={0.8}
+                        />
+                        <text
+                          x={n.w / 2}
+                          y={79.5}
+                          textAnchor="middle"
+                          fontSize="9.6"
+                          fontWeight="700"
+                          fontFamily="EB Garamond, Georgia, serif"
+                          letterSpacing="0.03em"
+                          fill="#4F2D06"
+                        >
+                          ⚜ {honorText}
+                        </text>
+                      </g>
+                    )}
                   </g>
                 );
               })}
@@ -1280,6 +1417,10 @@ export default function GenealogyGraph({
           <span>
             <span className="legend-swatch" style={{ background: "#21523F" }} />
             ✦ Official Thesis Verified
+          </span>
+          <span>
+            <span className="legend-swatch" style={{ background: "#C49234", border: "1px solid #7B4E12" }} />
+            ⚜ Major Prize Laureate
           </span>
           <span>
             <span className="legend-swatch" style={{ background: "#6E4F30" }} />

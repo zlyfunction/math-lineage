@@ -100,7 +100,7 @@ select {
 
 .container {
   width: 100%;
-  max-width: 1080px;
+  max-width: 1240px;
   margin: 0 auto;
   padding: 0 22px;
 }
@@ -579,7 +579,9 @@ select {
 .tree-viewport {
   position: relative;
   width: 100%;
-  height: 580px;
+  height: 82vh;
+  min-height: 760px;
+  max-height: 1180px;
   overflow: hidden;
   /* Critical for mobile single-finger pan & two-finger pinch zoom! */
   touch-action: none;
@@ -599,6 +601,12 @@ select {
     ),
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='kp'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='5' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0.36 0 0 0 0.44  0.26 0 0 0 0.30  0.12 0 0 0 0.14  0 0 0 0.16 0'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23kp)'/%3E%3C/svg%3E");
   box-shadow: inset 0 0 42px rgba(74, 46, 20, 0.28);
+}
+
+.tree-viewport.expanded {
+  height: 92vh;
+  min-height: 960px;
+  max-height: none;
 }
 
 /* Delicate inner engraved corner frame over the kraft scroll viewport */
@@ -868,8 +876,12 @@ select {
     grid-template-columns: 1fr;
   }
   .tree-viewport {
-    height: 64vh;
-    min-height: 440px;
+    height: 78vh;
+    min-height: 580px;
+  }
+  .tree-viewport.expanded {
+    height: 88vh;
+    min-height: 680px;
   }
   .ledger-shell {
     padding: 6px 14px 14px;

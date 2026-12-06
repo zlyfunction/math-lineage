@@ -474,6 +474,7 @@ export default function GenealogyGraph({
 }) {
   const [transform, setTransform] = useState({ x: 0, y: 0, k: 1 });
   const [hoveredId, setHoveredId] = useState(null);
+  const [expanded, setExpanded] = useState(false);
   const containerRef = useRef(null);
   const svgRef = useRef(null);
   const transformRef = useRef(transform);
@@ -728,13 +729,173 @@ export default function GenealogyGraph({
   };
 
   const handleExportSvg = () => {
-    if (!svgRef.current) return;
-    const raw = new XMLSerializer().serializeToString(svgRef.current);
+    if (!svgRef.current || !layout.nodes.length) return;
+
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const clone = svgRef.current.cloneNode(true);
+
+    // Compute full uncropped bounding box of the ENTIRE pedigree (all generations + left labels + header room)
+    const headerH = 108;
+    const marginX = 64;
+    const marginBottom = 64;
+    const contentLeft = Math.min(guideLeft, layout.bounds.minX) - marginX;
+    const contentRight = Math.max(guideRight, layout.bounds.maxX) + marginX;
+    const contentTop = layout.bounds.minY - headerH;
+    const contentBottom = layout.bounds.maxY + marginBottom;
+
+    const exportW = Math.max(900, Math.ceil(contentRight - contentLeft));
+    const exportH = Math.max(600, Math.ceil(contentBottom - contentTop));
+
+    clone.setAttribute("xmlns", SVG_NS);
+    clone.setAttribute("width", String(exportW));
+    clone.setAttribute("height", String(exportH));
+    clone.setAttribute("viewBox", `0 0 ${exportW} ${exportH}`);
+
+    // Reset any hover dimming so the exported file is 100% crisp & full-contrast
+    clone.querySelectorAll("[opacity]").forEach((el) => {
+      const op = Number(el.getAttribute("opacity"));
+      if (!Number.isNaN(op) && op < 0.5) {
+        el.setAttribute("opacity", "1");
+      }
+    });
+
+    // Replace interactive preview pan/zoom transform with full 1:1 uncropped pedigree coordinates
+    const rootG = clone.querySelector("[data-pedigree-root]");
+    if (rootG) {
+      rootG.setAttribute("transform", `translate(${(-contentLeft).toFixed(1)}, ${(-contentTop).toFixed(1)})`);
+    }
+
+    // Add kraft-paper backdrop gradient & fiber grain into <defs>
+    let defs = clone.querySelector("defs");
+    if (!defs) {
+      defs = document.createElementNS(SVG_NS, "defs");
+      clone.insertBefore(defs, clone.firstChild);
+    }
+
+    const bgGrad = document.createElementNS(SVG_NS, "radialGradient");
+    bgGrad.setAttribute("id", "export-kraft-bg");
+    bgGrad.setAttribute("cx", "50%");
+    bgGrad.setAttribute("cy", "45%");
+    bgGrad.setAttribute("r", "70%");
+    [
+      ["0%", "#E7D1A9"],
+      ["58%", "#D7B889"],
+      ["100%", "#BE9761"],
+    ].forEach(([offset, color]) => {
+      const stop = document.createElementNS(SVG_NS, "stop");
+      stop.setAttribute("offset", offset);
+      stop.setAttribute("stop-color", color);
+      bgGrad.appendChild(stop);
+    });
+    defs.appendChild(bgGrad);
+
+    const grainFilter = document.createElementNS(SVG_NS, "filter");
+    grainFilter.setAttribute("id", "export-kraft-grain");
+    grainFilter.setAttribute("x", "0%");
+    grainFilter.setAttribute("y", "0%");
+    grainFilter.setAttribute("width", "100%");
+    grainFilter.setAttribute("height", "100%");
+    const turb = document.createElementNS(SVG_NS, "feTurbulence");
+    turb.setAttribute("type", "fractalNoise");
+    turb.setAttribute("baseFrequency", "0.72");
+    turb.setAttribute("numOctaves", "4");
+    turb.setAttribute("seed", "11");
+    const cm = document.createElementNS(SVG_NS, "feColorMatrix");
+    cm.setAttribute("type", "matrix");
+    cm.setAttribute("values", "0.36 0 0 0 0.44  0.26 0 0 0 0.30  0.12 0 0 0 0.14  0 0 0 0.14 0");
+    grainFilter.appendChild(turb);
+    grainFilter.appendChild(cm);
+    defs.appendChild(grainFilter);
+
+    // Build kraft backdrop + double engraved frame + archival masthead title
+    const backdrop = document.createElementNS(SVG_NS, "g");
+    backdrop.setAttribute("id", "kraft-backdrop");
+
+    const bgRect = document.createElementNS(SVG_NS, "rect");
+    bgRect.setAttribute("x", "0");
+    bgRect.setAttribute("y", "0");
+    bgRect.setAttribute("width", String(exportW));
+    bgRect.setAttribute("height", String(exportH));
+    bgRect.setAttribute("fill", "url(#export-kraft-bg)");
+    backdrop.appendChild(bgRect);
+
+    const grainRect = document.createElementNS(SVG_NS, "rect");
+    grainRect.setAttribute("x", "0");
+    grainRect.setAttribute("y", "0");
+    grainRect.setAttribute("width", String(exportW));
+    grainRect.setAttribute("height", String(exportH));
+    grainRect.setAttribute("filter", "url(#export-kraft-grain)");
+    backdrop.appendChild(grainRect);
+
+    // Outer & inner engraved archival frame
+    [
+      { inset: 16, sw: "1.6", op: "0.52" },
+      { inset: 24, sw: "0.8", op: "0.32" },
+    ].forEach(({ inset, sw, op }) => {
+      const fr = document.createElementNS(SVG_NS, "rect");
+      fr.setAttribute("x", String(inset));
+      fr.setAttribute("y", String(inset));
+      fr.setAttribute("width", String(exportW - inset * 2));
+      fr.setAttribute("height", String(exportH - inset * 2));
+      fr.setAttribute("fill", "none");
+      fr.setAttribute("stroke", "#5C3D1E");
+      fr.setAttribute("stroke-width", sw);
+      fr.setAttribute("stroke-opacity", op);
+      backdrop.appendChild(fr);
+    });
+
+    // Centered archival title header
+    const focusNode = layout.nodes.find((n) => n.is_focus) || layout.nodes[0];
+    const focusName = focusNode?.name || "Scholar";
+    const titleEl = document.createElementNS(SVG_NS, "text");
+    titleEl.setAttribute("x", String(exportW / 2));
+    titleEl.setAttribute("y", "56");
+    titleEl.setAttribute("text-anchor", "middle");
+    titleEl.setAttribute("font-family", "Cinzel, Georgia, serif");
+    titleEl.setAttribute("font-size", "20");
+    titleEl.setAttribute("font-weight", "600");
+    titleEl.setAttribute("letter-spacing", "0.14em");
+    titleEl.setAttribute("fill", "#22160C");
+    titleEl.textContent = `ACADEMIC PEDIGREE OF ${focusName.toUpperCase()}`;
+    backdrop.appendChild(titleEl);
+
+    const subEl = document.createElementNS(SVG_NS, "text");
+    subEl.setAttribute("x", String(exportW / 2));
+    subEl.setAttribute("y", "78");
+    subEl.setAttribute("text-anchor", "middle");
+    subEl.setAttribute("font-family", "EB Garamond, Georgia, serif");
+    subEl.setAttribute("font-style", "italic");
+    subEl.setAttribute("font-size", "13.5");
+    subEl.setAttribute("fill", "#5C432B");
+    subEl.textContent = `${maxAncDepth} generations upward · ${layout.nodes.length} scholars · The Mathematics Genealogy`;
+    backdrop.appendChild(subEl);
+
+    const rule = document.createElementNS(SVG_NS, "line");
+    rule.setAttribute("x1", String(Math.max(48, exportW / 2 - 240)));
+    rule.setAttribute("x2", String(Math.min(exportW - 48, exportW / 2 + 240)));
+    rule.setAttribute("y1", "90");
+    rule.setAttribute("y2", "90");
+    rule.setAttribute("stroke", "#6E4F30");
+    rule.setAttribute("stroke-width", "0.9");
+    rule.setAttribute("stroke-opacity", "0.45");
+    backdrop.appendChild(rule);
+
+    if (rootG) {
+      clone.insertBefore(backdrop, rootG);
+    } else {
+      clone.appendChild(backdrop);
+    }
+
+    const slug = focusName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    const raw = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
     const blob = new Blob([raw], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `genealogy-${graph?.focus_id || "tree"}.svg`;
+    a.download = `pedigree-${slug || graph?.focus_id || "tree"}-${maxAncDepth}gen.svg`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -835,7 +996,7 @@ export default function GenealogyGraph({
           </button>
           <button
             className="btn btn-xs"
-            onClick={() => setTransform((p) => ({ ...p, k: Math.max(0.14, p.k * 0.85) }))}
+            onClick={() => setTransform((p) => ({ ...p, k: Math.max(0.11, p.k * 0.85) }))}
             aria-label="Zoom out"
           >
             −
@@ -846,15 +1007,22 @@ export default function GenealogyGraph({
           <button className="btn btn-xs" onClick={fitAll}>
             Fit All
           </button>
-          <button className="btn btn-xs" onClick={handleExportSvg}>
-            SVG
+          <button
+            className="btn btn-xs"
+            onClick={() => setExpanded((v) => !v)}
+            title="Toggle taller scroll view"
+          >
+            {expanded ? "Compact" : "Tall"}
+          </button>
+          <button className="btn btn-xs btn-seal" onClick={handleExportSvg} title="Download full uncropped vector SVG of the entire pedigree">
+            Save Full SVG
           </button>
         </div>
       </div>
 
       <div
         ref={containerRef}
-        className="tree-viewport"
+        className={`tree-viewport ${expanded ? "expanded" : ""}`}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
@@ -888,7 +1056,7 @@ export default function GenealogyGraph({
               </linearGradient>
             </defs>
 
-            <g transform={`translate(${transform.x}, ${transform.y}) scale(${transform.k})`}>
+            <g data-pedigree-root="true" transform={`translate(${transform.x}, ${transform.y}) scale(${transform.k})`}>
               {/* Faint archival generation rules & marginalia */}
               {layout.rows.map((row) => (
                 <g key={`row-${row.level}`} pointerEvents="none">
